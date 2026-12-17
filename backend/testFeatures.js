@@ -1,8 +1,10 @@
 const dns = require("dns");
-dns.setServers(["8.8.8.8"]);
 const mongoose = require("mongoose");
 const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
+if (process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
+    dns.setServers(["8.8.8.8"]);
+}
 
 const app = require("./server");
 const Provider = require("./models/Provider");
@@ -34,15 +36,15 @@ async function runTests() {
         customer: `cust_${Date.now()}@testflow.com`
     };
 
-    let tokenProviderA = "";
+    let tokenProviderA;
     let providerAUser = null;
     let providerADoc = null;
 
-    let tokenProviderB = "";
+    let tokenProviderB;
     let providerBUser = null;
     let providerBDoc = null;
 
-    let tokenCustomer = "";
+    let tokenCustomer;
     let customerUser = null;
 
     let testBookingDoc = null;

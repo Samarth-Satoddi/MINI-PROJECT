@@ -10,25 +10,31 @@ function Navbar() {
 
   useEffect(() => {
     let isCurrent = true;
-    if (isAuthenticated && isProvider && token) {
-      fetch(`${API_URL}/api/notifications/unread-count`, {
-        headers: { Authorization: `Bearer ${token}` }
-      })
-        .then(res => res.json())
-        .then(data => {
-          if (isCurrent && typeof data.unreadCount === "number") {
-            setUnreadCount(data.unreadCount);
-          }
+    const fetchUnreadCount = () => {
+      if (isAuthenticated && isProvider && token) {
+        fetch(`${API_URL}/api/notifications/unread-count`, {
+          headers: { Authorization: `Bearer ${token}` }
         })
-        .catch(() => {});
-    } else {
-      setUnreadCount(0);
-    }
+          .then(res => res.json())
+          .then(data => {
+            if (isCurrent && typeof data.unreadCount === "number") {
+              setUnreadCount(data.unreadCount);
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    fetchUnreadCount();
+    window.addEventListener("notifications-updated", fetchUnreadCount);
 
     return () => {
       isCurrent = false;
+      window.removeEventListener("notifications-updated", fetchUnreadCount);
     };
   }, [isAuthenticated, isProvider, token]);
+
+  const displayedUnreadCount = isAuthenticated && isProvider ? unreadCount : 0;
 
   function getNavLinkClass({ isActive }) {
     return isActive ? "nav-link active-link" : "nav-link";
@@ -79,7 +85,7 @@ function Navbar() {
         {/* Logged in as Provider: show Dashboard & Notification Badge */}
         {isAuthenticated && isProvider && (
           <NavLink className={getNavLinkClass} to="/provider/dashboard">
-            Provider Dashboard {unreadCount > 0 && <span style={{
+            Provider Dashboard {displayedUnreadCount > 0 && <span style={{
               marginLeft: "6px",
               background: "#ef4444",
               color: "white",
@@ -87,7 +93,7 @@ function Navbar() {
               borderRadius: "10px",
               fontSize: "12px",
               fontWeight: "700"
-            }}>🔔 {unreadCount}</span>}
+            }}>🔔 {displayedUnreadCount}</span>}
           </NavLink>
         )}
 

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { Routes, Route } from "react-router";
 
 import "./App.css";
@@ -55,13 +55,13 @@ function App() {
     const [bookings, setBookings] = useState([]);
     const [loadError, setLoadError] = useState("");
 
-    async function loadProviders() {
+    const loadProviders = useCallback(async () => {
         const data = await apiRequest("/api/providers");
         setProviders(data);
         setProvidersLoaded(true);
-    }
+    }, []);
 
-    async function loadBookings() {
+    const loadBookings = useCallback(async () => {
         const currentToken = localStorage.getItem("token");
         if (!currentToken) {
             setBookings([]);
@@ -73,7 +73,7 @@ function App() {
         } catch {
             setBookings([]);
         }
-    }
+    }, []);
 
     useEffect(() => {
         let isCurrent = true;
@@ -94,12 +94,25 @@ function App() {
     }, []);
 
     useEffect(() => {
-        if (token) {
-            loadBookings();
-        } else {
-            setBookings([]);
+        if (!token) {
+            return;
         }
+        let isCurrent = true;
+
+        apiRequest("/api/bookings")
+            .then(data => {
+                if (isCurrent) setBookings(data);
+            })
+            .catch(() => {
+                if (isCurrent) setBookings([]);
+            });
+
+        return () => {
+            isCurrent = false;
+        };
     }, [token]);
+
+    const visibleBookings = token ? bookings : [];
 
     async function handleAddProvider(provider) {
         const result = await apiRequest("/api/providers", {
@@ -192,8 +205,9 @@ function App() {
                         <EventDetailsPage
                             providers={providers}
                             providersLoaded={providersLoaded}
-                            bookings={bookings}
+                            bookings={visibleBookings}
                             onCreateBooking={handleCreateBooking}
+                            onRefreshProviders={loadProviders}
                         />
                     }
                 />
@@ -208,7 +222,7 @@ function App() {
                     element={
                         <ProtectedRoute allowedRole="customer">
                             <BookingsPage
-                                bookings={bookings}
+                                bookings={visibleBookings}
                                 onUpdateBooking={handleUpdateBooking}
                                 onUpdateBookingStatus={handleUpdateBookingStatus}
                                 onDeleteBooking={handleDeleteBooking}

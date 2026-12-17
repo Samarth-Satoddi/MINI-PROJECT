@@ -1,4 +1,5 @@
-require("dotenv").config();
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const express = require("express");
 const cors = require("cors");
@@ -52,7 +53,9 @@ app.use(cors({
 }));
 
 app.use(express.json());
-dns.setServers(['8.8.8.8']);
+if (process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
+    dns.setServers(["8.8.8.8"]);
+}
 
 let cachedDbPromise = null;
 
@@ -81,12 +84,90 @@ app.use("/api", async (req, res, next) => {
     try {
         await connectDB();
         next();
-    } catch (error) {
+    } catch {
         return res.status(503).json({
             message: "Database is not connected"
         });
     }
 });
+
+function formatOffsetDate(daysAhead) {
+    return new Date(Date.now() + daysAhead * 86400000).toISOString().slice(0, 10);
+}
+
+function buildDefaultAvailability() {
+    return [
+        { date: formatOffsetDate(1), startTime: "09:00", endTime: "11:00", isAvailable: true },
+        { date: formatOffsetDate(2), startTime: "11:30", endTime: "13:30", isAvailable: true },
+        { date: formatOffsetDate(3), startTime: "15:00", endTime: "17:00", isAvailable: true }
+    ];
+}
+
+async function findProviderForUser(userId) {
+    let provider = await Provider.findOne({ userId });
+    if (!provider) {
+        const user = await User.findById(userId);
+        if (user) {
+            provider = await Provider.findOne({ email: user.email });
+            if (provider && !provider.userId) {
+                provider.userId = user._id;
+                await provider.save();
+            }
+        }
+    }
+    return provider;
+}
+
+async function ensureProviderOwnership(provider, userId) {
+    if (provider.userId) {
+        return provider.userId.toString() === userId;
+    }
+    const user = await User.findById(userId);
+    if (user && provider.email && provider.email.toLowerCase() === user.email.toLowerCase()) {
+        provider.userId = user._id;
+        await provider.save();
+        return true;
+    }
+    return false;
+}
+
+async function attachRatingsToProviders(providers) {
+    if (!providers.length) return [];
+    const ratings = await Review.aggregate([
+        { $match: { provider: { $in: providers.map(p => p._id) } } },
+        {
+            $group: {
+                _id: "$provider",
+                averageRating: { $avg: "$rating" },
+                reviewCount: { $sum: 1 }
+            }
+        }
+    ]);
+    const ratingsByProvider = new Map(
+        ratings.map(r => [r._id.toString(), r])
+    );
+
+    return providers.map(provider => {
+        const stats = ratingsByProvider.get(provider._id.toString());
+        return {
+            ...provider.toObject(),
+            averageRating: stats?.averageRating || 0,
+            reviewCount: stats?.reviewCount || 0
+        };
+    });
+}
+
+function getOptionalAuthUser(req) {
+    const authHeader = req.get("Authorization");
+    if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
+    const token = authHeader.split(" ")[1];
+    if (!token) return null;
+    try {
+        return jwt.verify(token, process.env.JWT_SECRET);
+    } catch {
+        return null;
+    }
+}
 
 function requireAdmin(req, res, next) {
     const adminApiKey = process.env.ADMIN_API_KEY;
@@ -148,28 +229,25 @@ app.post("/api/auth/register", async (req, res) => {
 
         let provider = null;
         if (role === "provider") {
-            const category = providerDetails?.category || "Other";
-            const location = providerDetails?.location || "Bangalore";
-            const hourlyRate = Number(providerDetails?.hourlyRate) || 0;
-            const services = Array.isArray(providerDetails?.services)
-                ? providerDetails.services
-                : (typeof providerDetails?.services === "string"
-                    ? providerDetails.services.split(",").map(s => s.trim()).filter(Boolean)
+            const details = providerDetails || req.body;
+            const category = details?.category || "Other";
+            const location = details?.location || details?.city || "Bangalore";
+            const hourlyRate = Number(details?.hourlyRate ?? details?.pricePerHour) || 0;
+            const services = Array.isArray(details?.services)
+                ? details.services
+                : (typeof details?.services === "string"
+                    ? details.services.split(",").map(s => s.trim()).filter(Boolean)
                     : [category]);
-            const availability = Array.isArray(providerDetails?.availability) && providerDetails.availability.length > 0
-                ? providerDetails.availability
-                : [
-                    { date: "2026-10-15", startTime: "09:00", endTime: "11:00", isAvailable: true },
-                    { date: "2026-10-16", startTime: "11:00", endTime: "13:00", isAvailable: true },
-                    { date: "2026-10-17", startTime: "14:00", endTime: "16:00", isAvailable: true }
-                ];
+            const availability = Array.isArray(details?.availability) && details.availability.length > 0
+                ? details.availability
+                : buildDefaultAvailability();
 
             provider = await Provider.create({
                 name: user.name,
                 category,
-                description: providerDetails?.description || `Professional ${category} service in ${location}.`,
+                description: details?.description || `Professional ${category} service in ${location}.`,
                 location,
-                phone: providerDetails?.phone || "",
+                phone: details?.phone || "",
                 email: user.email,
                 hourlyRate,
                 services,
@@ -265,10 +343,7 @@ app.get("/api/auth/me", requireAuth, async (req, res) => {
 
         let provider = null;
         if (user.role === "provider") {
-            provider = await Provider.findOne({ userId: user._id });
-            if (!provider) {
-                provider = await Provider.findOne({ email: user.email });
-            }
+            provider = await findProviderForUser(user._id);
         }
 
         return res.json({ user, provider });
@@ -281,40 +356,27 @@ app.get("/api/auth/me", requireAuth, async (req, res) => {
 // PUBLIC PROVIDER ROUTES (Browse & Filter)
 // ==========================================
 
-app.get("/api/providers", async (req, res)=>{
-    const filters = {
-        verified: true,
-        verificationStatus: "approved"
-    };
+app.get("/api/providers", async (req, res) => {
+    try {
+        const filters = {
+            verified: true,
+            verificationStatus: "approved"
+        };
 
-    if (req.query.category) {
-        filters.category = new RegExp(`^${req.query.category}$`, "i");
-    }
-
-    if (req.query.location) {
-        filters.location = new RegExp(`^${req.query.location}$`, "i");
-    }
-
-    const providers = await Provider.find(filters);
-    const ratings = await Review.aggregate([
-        { $match: { provider: { $in: providers.map(provider => provider._id) } } },
-        {
-            $group: {
-                _id: "$provider",
-                averageRating: { $avg: "$rating" },
-                reviewCount: { $sum: 1 }
-            }
+        if (req.query.category) {
+            filters.category = new RegExp(`^${req.query.category}$`, "i");
         }
-    ]);
-    const ratingsByProvider = new Map(
-        ratings.map(rating => [rating._id.toString(), rating])
-    );
 
-    res.json(providers.map(provider => ({
-        ...provider.toObject(),
-        averageRating: ratingsByProvider.get(provider._id.toString())?.averageRating || 0,
-        reviewCount: ratingsByProvider.get(provider._id.toString())?.reviewCount || 0
-    })));
+        if (req.query.location) {
+            filters.location = new RegExp(`^${req.query.location}$`, "i");
+        }
+
+        const providers = await Provider.find(filters);
+        const providersWithRatings = await attachRatingsToProviders(providers);
+        return res.json(providersWithRatings);
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to fetch providers." });
+    }
 });
 
 // ==========================================
@@ -323,23 +385,14 @@ app.get("/api/providers", async (req, res)=>{
 
 app.get("/api/providers/me", requireAuth, requireRole("provider"), async (req, res) => {
     try {
-        let provider = await Provider.findOne({ userId: req.user.userId });
-        if (!provider) {
-            const user = await User.findById(req.user.userId);
-            if (user) {
-                provider = await Provider.findOne({ email: user.email });
-                if (provider && !provider.userId) {
-                    provider.userId = user._id;
-                    await provider.save();
-                }
-            }
-        }
+        const provider = await findProviderForUser(req.user.userId);
 
         if (!provider) {
             return res.status(404).json({ message: "No provider profile linked to this user." });
         }
 
-        return res.json(provider);
+        const [providerWithRating] = await attachRatingsToProviders([provider]);
+        return res.json(providerWithRating);
     } catch (error) {
         return res.status(500).json({ message: error.message });
     }
@@ -347,17 +400,7 @@ app.get("/api/providers/me", requireAuth, requireRole("provider"), async (req, r
 
 app.put("/api/providers/me", requireAuth, requireRole("provider"), async (req, res) => {
     try {
-        let provider = await Provider.findOne({ userId: req.user.userId });
-        if (!provider) {
-            const user = await User.findById(req.user.userId);
-            if (user) {
-                provider = await Provider.findOne({ email: user.email });
-                if (provider && !provider.userId) {
-                    provider.userId = user._id;
-                    await provider.save();
-                }
-            }
-        }
+        const provider = await findProviderForUser(req.user.userId);
 
         if (!provider) {
             return res.status(404).json({ message: "No provider profile linked to this user." });
@@ -378,190 +421,273 @@ app.put("/api/providers/me", requireAuth, requireRole("provider"), async (req, r
         }
 
         const updated = await provider.save();
+        const [updatedWithRating] = await attachRatingsToProviders([updated]);
         return res.json({
             message: "Provider Profile Updated Successfully",
-            provider: updated
+            provider: updatedWithRating
         });
     } catch (error) {
         return res.status(500).json({ message: error.message || "Failed to update profile." });
     }
 });
 
-app.get("/api/providers/:id", async (req, res)=>{
-    const provider = await Provider.findById(req.params.id);
+app.get("/api/providers/:id", async (req, res) => {
+    try {
+        const provider = await Provider.findById(req.params.id);
 
-    if (!provider) {
-        return res.status(404).json({
-            message: "Provider Not Found"
+        if (!provider) {
+            return res.status(404).json({
+                message: "Provider Not Found"
+            });
+        }
+
+        const [providerWithRating] = await attachRatingsToProviders([provider]);
+        return res.json(providerWithRating);
+    } catch (error) {
+        if (error.name === "CastError") {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        return res.status(500).json({ message: error.message || "Failed to fetch provider." });
+    }
+});
+
+app.post("/api/providers", async (req, res) => {
+    try {
+        const { name, category, location } = req.body;
+        if (!name || !category || !location) {
+            return res.status(400).json({ message: "Name, category, and location are required." });
+        }
+
+        const authUser = getOptionalAuthUser(req);
+        const services = Array.isArray(req.body.services)
+            ? req.body.services
+            : (typeof req.body.services === "string"
+                ? req.body.services.split(",").map(s => s.trim()).filter(Boolean)
+                : [category]);
+        const availability = Array.isArray(req.body.availability) && req.body.availability.length > 0
+            ? req.body.availability
+            : buildDefaultAvailability();
+
+        const provider = await Provider.create({
+            name: String(name).trim(),
+            category: String(category).trim(),
+            description: req.body.description || "",
+            location: String(location).trim(),
+            phone: req.body.phone || "",
+            email: req.body.email || "",
+            hourlyRate: Number(req.body.hourlyRate) || 0,
+            services,
+            availability,
+            userId: authUser?.role === "provider" ? authUser.userId : null,
+            verified: false,
+            verificationStatus: "pending"
         });
-    }
 
-    res.json(provider);
+        return res.status(201).json({
+            message: "Provider profile created successfully. Pending admin approval.",
+            provider
+        });
+    } catch (error) {
+        return res.status(400).json({ message: error.message || "Failed to create provider profile." });
+    }
 });
 
-app.post("/api/providers", async (req, res)=>{
-    const provider = await Provider.create({
-        ...req.body,
-        verified: false,
-        verificationStatus: "pending"
-    });
+app.put("/api/providers/:id", requireAuth, requireRole("provider"), async (req, res) => {
+    try {
+        const provider = await Provider.findById(req.params.id);
 
-    res.json({
-        message: "Provider profile created successfully. Pending admin approval.",
-        provider
-    });
-});
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
 
-app.put("/api/providers/:id", requireAuth, requireRole("provider"), async (req, res)=>{
-    const provider = await Provider.findById(req.params.id);
+        const ownsProvider = await ensureProviderOwnership(provider, req.user.userId);
+        if (!ownsProvider) {
+            return res.status(403).json({ message: "Forbidden. You can only update your own provider profile." });
+        }
 
-    if (!provider) {
-        return res.status(404).json({ message: "Provider Not Found" });
+        const allowedFields = [
+            "name", "category", "description", "location", "phone", "email",
+            "hourlyRate", "services"
+        ];
+        const updates = Object.fromEntries(
+            allowedFields
+                .filter(field => req.body[field] !== undefined)
+                .map(field => [field, req.body[field]])
+        );
+        if (Array.isArray(req.body.availability)) {
+            updates.availability = req.body.availability;
+        }
+
+        const updated = await Provider.findByIdAndUpdate(
+            req.params.id,
+            updates,
+            { returnDocument: "after", runValidators: true }
+        );
+
+        return res.json({
+            message: "Provider Profile Updated Successfully",
+            provider: updated
+        });
+    } catch (error) {
+        return res.status(400).json({ message: error.message || "Failed to update provider profile." });
     }
-
-    if (provider.userId && provider.userId.toString() !== req.user.userId) {
-        return res.status(403).json({ message: "Forbidden. You can only update your own provider profile." });
-    }
-
-    if (!provider.userId) {
-        provider.userId = req.user.userId;
-    }
-
-    const allowedFields = [
-        "name", "category", "description", "location", "phone", "email",
-        "hourlyRate", "services"
-    ];
-    const updates = Object.fromEntries(
-        allowedFields
-            .filter(field => req.body[field] !== undefined)
-            .map(field => [field, req.body[field]])
-    );
-    if (Array.isArray(req.body.availability)) {
-        updates.availability = req.body.availability;
-    }
-
-    const updated = await Provider.findByIdAndUpdate(
-        req.params.id,
-        updates,
-        { returnDocument: 'after', runValidators: true }
-    );
-
-    res.json({
-        message: "Provider Profile Updated Successfully",
-        provider: updated
-    });
 });
 
 app.delete("/api/providers/:id", requireAuth, requireRole("provider"), async (req, res) => {
-    const provider = await Provider.findById(req.params.id);
+    try {
+        const provider = await Provider.findById(req.params.id);
 
-    if (!provider) {
-        return res.status(404).json({ message: "Provider Not Found" });
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+
+        const ownsProvider = await ensureProviderOwnership(provider, req.user.userId);
+        if (!ownsProvider) {
+            return res.status(403).json({ message: "Forbidden. You can only delete your own provider profile." });
+        }
+
+        await Provider.findByIdAndDelete(req.params.id);
+        await Booking.deleteMany({ provider: req.params.id });
+        await Review.deleteMany({ provider: req.params.id });
+        await Notification.deleteMany({ providerId: req.params.id });
+
+        return res.json({
+            message: "Provider Deleted Successfully",
+            id: req.params.id
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to delete provider." });
     }
-
-    if (provider.userId && provider.userId.toString() !== req.user.userId) {
-        return res.status(403).json({ message: "Forbidden. You can only delete your own provider profile." });
-    }
-
-    await Provider.findByIdAndDelete(req.params.id);
-    await Booking.deleteMany({ provider: req.params.id });
-    await Review.deleteMany({ provider: req.params.id });
-
-    res.json({
-        message: "Provider Deleted Successfully",
-        id: req.params.id
-    });
 });
 
-app.get("/api/providers/:id/availability", async (req, res)=>{
-    const provider = await Provider.findById(req.params.id, "availability");
+app.get("/api/providers/:id/availability", async (req, res) => {
+    try {
+        const provider = await Provider.findById(req.params.id, "availability");
 
-    if (!provider) {
-        return res.status(404).json({ message: "Provider Not Found" });
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+
+        return res.json(provider.availability);
+    } catch (error) {
+        if (error.name === "CastError") {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        return res.status(500).json({ message: error.message || "Failed to fetch availability." });
     }
-
-    res.json(provider.availability);
 });
 
-app.put("/api/providers/:id/availability", requireAuth, requireRole("provider"), async (req, res)=>{
-    if (!Array.isArray(req.body.availability)) {
-        return res.status(400).json({ message: "Availability must be an array" });
+app.put("/api/providers/:id/availability", requireAuth, requireRole("provider"), async (req, res) => {
+    try {
+        if (!Array.isArray(req.body.availability)) {
+            return res.status(400).json({ message: "Availability must be an array" });
+        }
+
+        const provider = await Provider.findById(req.params.id);
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+
+        const ownsProvider = await ensureProviderOwnership(provider, req.user.userId);
+        if (!ownsProvider) {
+            return res.status(403).json({ message: "Forbidden. You can only update your own availability." });
+        }
+
+        const updated = await Provider.findByIdAndUpdate(
+            req.params.id,
+            { availability: req.body.availability },
+            { returnDocument: "after", runValidators: true }
+        );
+
+        return res.json({
+            message: "Availability Updated Successfully",
+            availability: updated.availability
+        });
+    } catch (error) {
+        return res.status(400).json({ message: error.message || "Failed to update availability." });
     }
-
-    const provider = await Provider.findById(req.params.id);
-    if (!provider) {
-        return res.status(404).json({ message: "Provider Not Found" });
-    }
-
-    if (provider.userId && provider.userId.toString() !== req.user.userId) {
-        return res.status(403).json({ message: "Forbidden. You can only update your own availability." });
-    }
-
-    const updated = await Provider.findByIdAndUpdate(
-        req.params.id,
-        { availability: req.body.availability },
-        { returnDocument: 'after', runValidators: true }
-    );
-
-    res.json({
-        message: "Availability Updated Successfully",
-        availability: updated.availability
-    });
 });
 
 // ==========================================
 // REVIEWS ROUTES
 // ==========================================
 
-app.get("/api/providers/:id/reviews", async (req, res)=>{
-    const provider = await Provider.findOne(
-        { _id: req.params.id, verified: true },
-        "_id"
-    );
+app.get("/api/providers/:id/reviews", async (req, res) => {
+    try {
+        const provider = await Provider.findOne(
+            { _id: req.params.id, verified: true },
+            "_id"
+        );
 
-    if (!provider) {
-        return res.status(404).json({ message: "Provider Not Found" });
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+
+        const reviews = await Review.find({ provider: provider._id }).sort({ createdAt: -1 });
+        return res.json(reviews);
+    } catch (error) {
+        if (error.name === "CastError") {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        return res.status(500).json({ message: error.message || "Failed to fetch reviews." });
     }
-
-    const reviews = await Review.find({ provider: provider._id }).sort({ createdAt: -1 });
-    res.json(reviews);
 });
 
-app.post("/api/providers/:id/reviews", requireAuth, requireRole("customer"), async (req, res)=>{
-    const provider = await Provider.findOne(
-        { _id: req.params.id, verified: true },
-        "_id"
-    );
+app.post("/api/providers/:id/reviews", requireAuth, requireRole("customer"), async (req, res) => {
+    try {
+        const provider = await Provider.findOne(
+            { _id: req.params.id, verified: true },
+            "_id"
+        );
 
-    if (!provider) {
-        return res.status(404).json({ message: "Provider Not Found" });
-    }
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
 
-    const booking = await Booking.findOne({
-        _id: req.body.bookingId,
-        provider: provider._id,
-        customer: req.user.userId,
-        status: "completed"
-    });
+        const rating = Number(req.body.rating);
+        if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+            return res.status(400).json({ message: "Rating must be between 1 and 5." });
+        }
 
-    if (!booking) {
-        return res.status(400).json({
-            message: "A completed booking belonging to your account is required to leave a review"
+        const booking = await Booking.findOne({
+            _id: req.body.bookingId,
+            provider: provider._id,
+            customer: req.user.userId,
+            status: "completed"
         });
+
+        if (!booking) {
+            return res.status(400).json({
+                message: "A completed booking belonging to your account is required to leave a review"
+            });
+        }
+
+        const existingReview = await Review.findOne({ booking: booking._id });
+        if (existingReview) {
+            return res.status(409).json({
+                message: "You have already submitted a review for this booking."
+            });
+        }
+
+        const user = await User.findById(req.user.userId);
+        const review = await Review.create({
+            provider: provider._id,
+            booking: booking._id,
+            reviewerName: req.body.reviewerName || user?.name || "Customer",
+            rating,
+            comment: req.body.comment || ""
+        });
+
+        return res.status(201).json({
+            message: "Review Added Successfully",
+            review
+        });
+    } catch (error) {
+        if (error.code === 11000) {
+            return res.status(409).json({ message: "You have already submitted a review for this booking." });
+        }
+        return res.status(400).json({ message: error.message || "Failed to submit review." });
     }
-
-    const review = await Review.create({
-        provider: provider._id,
-        booking: booking._id,
-        reviewerName: req.body.reviewerName || req.user.name || "Customer",
-        rating: req.body.rating,
-        comment: req.body.comment
-    });
-
-    res.status(201).json({
-        message: "Review Added Successfully",
-        review
-    });
 });
 
 // ==========================================
@@ -577,7 +703,7 @@ app.get("/api/bookings", requireAuth, async (req, res)=>{
         }
 
         if (req.user.role === "provider") {
-            const provider = await Provider.findOne({ userId: req.user.userId });
+            const provider = await findProviderForUser(req.user.userId);
             if (!provider) {
                 return res.json([]);
             }
@@ -592,145 +718,165 @@ app.get("/api/bookings", requireAuth, async (req, res)=>{
     }
 });
 
-app.post("/api/bookings", requireAuth, requireRole("customer"), async (req, res)=>{
-    const { providerId, date, startTime, endTime, service, notes, customerName, customerEmail } = req.body;
-    const provider = await Provider.findOne({ _id: providerId, verified: true, verificationStatus: "approved" });
-
-    if (!provider) {
-        return res.status(404).json({ message: "Verified Provider Not Found" });
-    }
-
-    const conflictingBooking = await Booking.findOne({
-        provider: provider._id,
-        date,
-        status: { $in: ["pending", "confirmed"] },
-        startTime: { $lt: endTime },
-        endTime: { $gt: startTime }
-    });
-
-    if (conflictingBooking) {
-        return res.status(409).json({ message: "This time is already booked" });
-    }
-
-    const reservedProvider = await Provider.findOneAndUpdate(
-        {
-            _id: provider._id,
-            availability: { $elemMatch: { date, startTime, endTime, isAvailable: true } }
-        },
-        { $set: { "availability.$.isAvailable": false } },
-        { returnDocument: 'after' }
-    );
-
-    if (!reservedProvider) {
-        return res.status(409).json({ message: "This time is not available" });
-    }
-
+app.post("/api/bookings", requireAuth, requireRole("customer"), async (req, res) => {
     try {
-        const user = await User.findById(req.user.userId);
-        const booking = await Booking.create({
+        const { providerId, date, startTime, endTime, service, notes, customerName, customerEmail } = req.body;
+        if (!providerId || !date || !startTime || !endTime) {
+            return res.status(400).json({ message: "Provider, date, start time, and end time are required." });
+        }
+        if (startTime >= endTime) {
+            return res.status(400).json({ message: "End time must be after start time." });
+        }
+
+        const provider = await Provider.findOne({ _id: providerId, verified: true, verificationStatus: "approved" });
+
+        if (!provider) {
+            return res.status(404).json({ message: "Verified Provider Not Found" });
+        }
+
+        const conflictingBooking = await Booking.findOne({
             provider: provider._id,
-            customer: req.user.userId,
-            customerName: customerName || user?.name || "Customer",
-            customerEmail: customerEmail || user?.email || "customer@example.com",
-            service: service || provider.category,
             date,
-            startTime,
-            endTime,
-            notes: notes || "",
-            status: "pending"
+            status: { $in: ["pending", "confirmed"] },
+            startTime: { $lt: endTime },
+            endTime: { $gt: startTime }
         });
 
-        // Provider notification
-        let recipientUserId = provider.userId;
-        if (!recipientUserId && provider.email) {
-            const matchedUser = await User.findOne({ email: provider.email });
-            if (matchedUser) {
-                recipientUserId = matchedUser._id;
-                provider.userId = matchedUser._id;
-                await provider.save();
-            }
+        if (conflictingBooking) {
+            return res.status(409).json({ message: "This time is already booked" });
         }
 
-        if (recipientUserId) {
-            try {
-                await Notification.create({
-                    recipientUserId,
-                    providerId: provider._id,
-                    bookingId: booking._id,
-                    type: "NEW_BOOKING",
-                    title: "New Booking Received",
-                    message: `${booking.customerName} booked ${booking.service} for ${booking.date} from ${booking.startTime} to ${booking.endTime}.`,
-                    metadata: {
-                        customerName: booking.customerName,
-                        service: booking.service,
-                        date: booking.date,
-                        startTime: booking.startTime,
-                        endTime: booking.endTime,
-                        bookingStatus: booking.status,
-                        notes: booking.notes || ""
-                    },
-                    isRead: false
-                });
-            } catch (notifErr) {
-                console.error("Failed to create provider notification:", notifErr.message);
-            }
-        }
-
-        return res.status(201).json({
-            message: "Booking Created Successfully. The provider has been notified.",
-            booking
-        });
-    } catch (error) {
-        await Provider.updateOne(
-            { _id: provider._id, "availability.date": date, "availability.startTime": startTime, "availability.endTime": endTime },
-            { $set: { "availability.$.isAvailable": true } }
+        const reservedProvider = await Provider.findOneAndUpdate(
+            {
+                _id: provider._id,
+                availability: { $elemMatch: { date, startTime, endTime, isAvailable: true } }
+            },
+            { $set: { "availability.$.isAvailable": false } },
+            { returnDocument: "after" }
         );
-        throw error;
+
+        if (!reservedProvider) {
+            return res.status(409).json({ message: "This time is not available" });
+        }
+
+        try {
+            const user = await User.findById(req.user.userId);
+            const booking = await Booking.create({
+                provider: provider._id,
+                customer: req.user.userId,
+                customerName: customerName || user?.name || "Customer",
+                customerEmail: customerEmail || user?.email || "customer@example.com",
+                service: service || provider.category,
+                date,
+                startTime,
+                endTime,
+                notes: notes || "",
+                status: "pending"
+            });
+
+            // Provider notification
+            let recipientUserId = provider.userId;
+            if (!recipientUserId && provider.email) {
+                const matchedUser = await User.findOne({ email: provider.email });
+                if (matchedUser) {
+                    recipientUserId = matchedUser._id;
+                    provider.userId = matchedUser._id;
+                    await provider.save();
+                }
+            }
+
+            if (recipientUserId) {
+                try {
+                    await Notification.create({
+                        recipientUserId,
+                        providerId: provider._id,
+                        bookingId: booking._id,
+                        type: "NEW_BOOKING",
+                        title: "New Booking Received",
+                        message: `${booking.customerName} booked ${booking.service} for ${booking.date} from ${booking.startTime} to ${booking.endTime}.`,
+                        metadata: {
+                            customerName: booking.customerName,
+                            service: booking.service,
+                            date: booking.date,
+                            startTime: booking.startTime,
+                            endTime: booking.endTime,
+                            bookingStatus: booking.status,
+                            notes: booking.notes || ""
+                        },
+                        isRead: false
+                    });
+                } catch (notifErr) {
+                    console.error("Failed to create provider notification:", notifErr.message);
+                }
+            }
+
+            return res.status(201).json({
+                message: "Booking Created Successfully. The provider has been notified.",
+                booking
+            });
+        } catch (error) {
+            await Provider.updateOne(
+                { _id: provider._id, "availability.date": date, "availability.startTime": startTime, "availability.endTime": endTime },
+                { $set: { "availability.$.isAvailable": true } }
+            );
+            throw error;
+        }
+    } catch (error) {
+        return res.status(400).json({ message: error.message || "Failed to create booking." });
     }
 });
 
-app.put("/api/bookings/:id/status", requireAuth, async (req, res)=>{
-    const allowedStatuses = ["confirmed", "completed", "cancelled"];
+app.put("/api/bookings/:id/status", requireAuth, async (req, res) => {
+    try {
+        const allowedStatuses = ["confirmed", "completed", "cancelled"];
 
-    if (!allowedStatuses.includes(req.body.status)) {
-        return res.status(400).json({ message: "Invalid booking status" });
-    }
-
-    const booking = await Booking.findById(req.params.id);
-
-    if (!booking) {
-        return res.status(404).json({ message: "Booking Not Found" });
-    }
-
-    if (booking.status === "cancelled") {
-        return res.status(400).json({ message: "Cancelled bookings cannot be changed" });
-    }
-
-    if (req.user.role === "customer") {
-        if (!booking.customer || booking.customer.toString() !== req.user.userId) {
-            return res.status(403).json({ message: "Forbidden. You can only cancel your own bookings." });
+        if (!allowedStatuses.includes(req.body.status)) {
+            return res.status(400).json({ message: "Invalid booking status" });
         }
-        if (req.body.status !== "cancelled") {
-            return res.status(403).json({ message: "Customers are only permitted to cancel bookings." });
-        }
-    } else if (req.user.role === "provider") {
-        const provider = await Provider.findOne({ userId: req.user.userId });
-        if (!provider || booking.provider.toString() !== provider._id.toString()) {
-            return res.status(403).json({ message: "Forbidden. You can only manage bookings for your own provider profile." });
-        }
-    }
 
-    booking.status = req.body.status;
-    await booking.save();
+        const booking = await Booking.findById(req.params.id);
 
-    if (booking.status === "cancelled") {
-        await Provider.updateOne(
-            { _id: booking.provider, "availability.date": booking.date, "availability.startTime": booking.startTime, "availability.endTime": booking.endTime },
-            { $set: { "availability.$.isAvailable": true } }
+        if (!booking) {
+            return res.status(404).json({ message: "Booking Not Found" });
+        }
+
+        if (booking.status === "cancelled" || booking.status === "completed") {
+            return res.status(400).json({ message: `${booking.status[0].toUpperCase()}${booking.status.slice(1)} bookings cannot be changed` });
+        }
+
+        if (req.user.role === "customer") {
+            if (!booking.customer || booking.customer.toString() !== req.user.userId) {
+                return res.status(403).json({ message: "Forbidden. You can only cancel your own bookings." });
+            }
+            if (req.body.status !== "cancelled") {
+                return res.status(403).json({ message: "Customers are only permitted to cancel bookings." });
+            }
+        } else if (req.user.role === "provider") {
+            const provider = await findProviderForUser(req.user.userId);
+            if (!provider || booking.provider.toString() !== provider._id.toString()) {
+                return res.status(403).json({ message: "Forbidden. You can only manage bookings for your own provider profile." });
+            }
+        }
+
+        booking.status = req.body.status;
+        await booking.save();
+
+        if (booking.status === "cancelled") {
+            await Provider.updateOne(
+                { _id: booking.provider, "availability.date": booking.date, "availability.startTime": booking.startTime, "availability.endTime": booking.endTime },
+                { $set: { "availability.$.isAvailable": true } }
+            );
+        }
+
+        await Notification.updateMany(
+            { bookingId: booking._id },
+            { $set: { "metadata.bookingStatus": booking.status } }
         );
-    }
 
-    res.json({ message: "Booking Status Updated Successfully", booking });
+        return res.json({ message: "Booking Status Updated Successfully", booking });
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to update booking status." });
+    }
 });
 
 app.put("/api/bookings/:id", requireAuth, async (req, res) => {
@@ -745,7 +891,7 @@ app.put("/api/bookings/:id", requireAuth, async (req, res) => {
                 return res.status(403).json({ message: "Forbidden. You can only update your own bookings." });
             }
         } else if (req.user.role === "provider") {
-            const provider = await Provider.findOne({ userId: req.user.userId });
+            const provider = await findProviderForUser(req.user.userId);
             if (!provider || booking.provider.toString() !== provider._id.toString()) {
                 return res.status(403).json({ message: "Forbidden. You can only update bookings for your own profile." });
             }
@@ -785,11 +931,15 @@ app.put("/api/bookings/:id", requireAuth, async (req, res) => {
 
             // Update availability slots on provider
             const provider = await Provider.findById(booking.provider);
-            const hasNewSlot = provider?.availability?.some(s =>
+            const matchedNewSlot = provider?.availability?.find(s =>
                 s.date === targetDate && s.startTime === targetStartTime && s.endTime === targetEndTime
             );
 
-            if (hasNewSlot) {
+            if (matchedNewSlot && !matchedNewSlot.isAvailable) {
+                return res.status(409).json({ message: "This appointment slot is not available." });
+            }
+
+            if (matchedNewSlot) {
                 await Provider.updateOne(
                     { _id: booking.provider, "availability.date": targetDate, "availability.startTime": targetStartTime, "availability.endTime": targetEndTime },
                     { $set: { "availability.$.isAvailable": false } }
@@ -810,6 +960,19 @@ app.put("/api/bookings/:id", requireAuth, async (req, res) => {
         if (customerName) booking.customerName = customerName;
 
         await booking.save();
+        await Notification.updateMany(
+            { bookingId: booking._id },
+            {
+                $set: {
+                    "metadata.customerName": booking.customerName,
+                    "metadata.date": booking.date,
+                    "metadata.startTime": booking.startTime,
+                    "metadata.endTime": booking.endTime,
+                    "metadata.notes": booking.notes || ""
+                }
+            }
+        );
+
         const populatedBooking = await Booking.findById(booking._id).populate("provider", "name category location");
 
         res.json({
@@ -833,7 +996,7 @@ app.delete("/api/bookings/:id", requireAuth, async (req, res) => {
                 return res.status(403).json({ message: "Forbidden. You can only delete your own bookings." });
             }
         } else if (req.user.role === "provider") {
-            const provider = await Provider.findOne({ userId: req.user.userId });
+            const provider = await findProviderForUser(req.user.userId);
             if (!provider || booking.provider.toString() !== provider._id.toString()) {
                 return res.status(403).json({ message: "Forbidden. You can only delete bookings for your own profile." });
             }
@@ -844,6 +1007,10 @@ app.delete("/api/bookings/:id", requireAuth, async (req, res) => {
             await Provider.updateOne(
                 { _id: booking.provider, "availability.date": booking.date, "availability.startTime": booking.startTime, "availability.endTime": booking.endTime },
                 { $set: { "availability.$.isAvailable": true } }
+            );
+            await Notification.updateMany(
+                { bookingId: booking._id },
+                { $set: { "metadata.bookingStatus": "cancelled" } }
             );
         }
 
@@ -1001,7 +1168,7 @@ app.patch("/api/admin/providers/:id/reject", requireAdmin, async (req, res) => {
     return handleAdminVerification(req, res);
 });
 
-if (!process.env.VERCEL) {
+if (!process.env.VERCEL && require.main === module) {
     const PORT = process.env.PORT || 5000;
     app.listen(PORT, () => {
         console.log(`Server is running on port ${PORT}`);

@@ -1,14 +1,17 @@
 const dns = require("dns");
-dns.setServers(["8.8.8.8"]);
+const path = require("path");
 const mongoose = require("mongoose");
 const dotenv = require("dotenv");
+dotenv.config({ path: path.join(__dirname, ".env") });
+if (process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
+  dns.setServers(["8.8.8.8"]);
+}
 const jwt = require("jsonwebtoken");
 const User = require("./models/User");
 const Provider = require("./models/Provider");
 const Booking = require("./models/Booking");
 const Review = require("./models/Review");
-
-dotenv.config();
+const Notification = require("./models/Notification");
 
 const API_BASE = "http://localhost:5000";
 
@@ -460,13 +463,18 @@ async function runTests() {
     console.error("✗ Admin Approval failed:", approveData);
   }
 
-  // Restore the test slot and clean up test review & booking
+  const usersCountDuringRun = await User.countDocuments();
+
+  // Restore the test slot and clean up test records
   await Booking.findByIdAndDelete(createdBookingId);
   await Review.deleteMany({ booking: createdBookingId });
+  await Notification.deleteMany({ bookingId: createdBookingId });
   await Provider.updateOne(
     { _id: providerWithSlot._id, "availability.date": testSlot.date, "availability.startTime": testSlot.startTime },
     { $set: { "availability.$.isAvailable": true } }
   );
+  await User.deleteMany({ email: { $in: ["testcustomer@example.com", "testprovider@example.com", "othercust@example.com"] } });
+  await Provider.deleteMany({ email: "testprovider@example.com" });
 
   // 12. Final Database Verifications
   const providerCountAfter = await Provider.countDocuments();
@@ -479,8 +487,8 @@ async function runTests() {
   console.log(`Bookings count AFTER: ${bookingsCountAfter}`);
   console.log(`Reviews count AFTER: ${reviewsCountAfter}`);
 
-  results.usersCollection = usersCountAfter > 0 ? "PASS" : "FAIL";
-  results.existingProvidersPreserved = providerCountAfter >= 102 ? "PASS" : "FAIL";
+  results.usersCollection = usersCountDuringRun > 0 ? "PASS" : "FAIL";
+  results.existingProvidersPreserved = providerCountAfter >= providerCountBefore ? "PASS" : "FAIL";
   results.bookingsPreserved = bookingsCountAfter >= bookingsCountBefore - 1 ? "PASS" : "FAIL";
   results.reviewsPreserved = reviewsCountAfter >= reviewsCountBefore ? "PASS" : "FAIL";
 

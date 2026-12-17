@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { useAuth } from "../context/AuthContext";
 
 import { API_URL } from "../config/api";
+import { SERVICE_CATEGORIES } from "../config/categories";
 
 function ProviderRegister() {
   const [name, setName] = useState("");
@@ -116,17 +117,9 @@ function ProviderRegister() {
               onChange={e => setCategory(e.target.value)}
               required
             >
-              <option>Electrician</option>
-              <option>Plumber</option>
-              <option>Tutor</option>
-              <option>Cleaner</option>
-              <option>Carpenter</option>
-              <option>Painter</option>
-              <option>AC Technician</option>
-              <option>Appliance Repair</option>
-              <option>Barber</option>
-              <option>Gardener</option>
-              <option>Other</option>
+              {SERVICE_CATEGORIES.map(cat => (
+                <option key={cat} value={cat}>{cat}</option>
+              ))}
             </select>
           </div>
 
@@ -143,7 +136,7 @@ function ProviderRegister() {
           </div>
 
           <div className="form-group">
-            <label htmlFor="provider-rate">Hourly Rate ($ or ₹)</label>
+            <label htmlFor="provider-rate">Hourly Rate (₹)</label>
             <input
               id="provider-rate"
               type="number"

@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 
 import { API_URL } from "../config/api";
 
-function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBooking }) {
+function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBooking, onRefreshProviders }) {
     const { providerId } = useParams();
     const navigate = useNavigate();
     const { isAuthenticated, isCustomer, token, user } = useAuth();
@@ -14,33 +14,23 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
     const [reviews, setReviews] = useState([]);
     const [selectedSlot, setSelectedSlot] = useState("");
     const [bookingForm, setBookingForm] = useState({
-        customerName: "",
-        customerEmail: "",
+        customerName: undefined,
+        customerEmail: undefined,
         service: "",
         notes: "",
     });
     const [reviewForm, setReviewForm] = useState({
         bookingId: "",
-        reviewerName: "",
+        reviewerName: undefined,
         rating: "5",
         comment: "",
     });
     const [formError, setFormError] = useState("");
     const [message, setMessage] = useState("");
 
-    useEffect(() => {
-        if (user) {
-            setBookingForm(prev => ({
-                ...prev,
-                customerName: prev.customerName || user.name || "",
-                customerEmail: prev.customerEmail || user.email || ""
-            }));
-            setReviewForm(prev => ({
-                ...prev,
-                reviewerName: prev.reviewerName || user.name || ""
-            }));
-        }
-    }, [user]);
+    const effectiveCustomerName = bookingForm.customerName ?? user?.name ?? "";
+    const effectiveCustomerEmail = bookingForm.customerEmail ?? user?.email ?? "";
+    const effectiveReviewerName = reviewForm.reviewerName ?? user?.name ?? "";
 
     useEffect(() => {
         let isCurrent = true;
@@ -65,8 +55,13 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
     }, [providerId]);
 
     const availableSlots = (availability || []).filter(slot => slot && slot.isAvailable);
+    const reviewedBookingIds = new Set(
+        (reviews || []).map(r => r?.booking?._id || r?.booking).filter(Boolean)
+    );
     const completedBookings = (bookings || []).filter(booking => (
-        booking.status === "completed" && (booking.provider?._id === providerId || booking.provider === providerId)
+        booking.status === "completed"
+        && (booking.provider?._id === providerId || booking.provider === providerId)
+        && !reviewedBookingIds.has(booking._id)
     ));
     const services = provider?.services?.length ? provider.services : [provider?.category];
 
@@ -99,9 +94,11 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
             await onCreateBooking({
                 providerId,
                 ...bookingForm,
+                customerName: effectiveCustomerName,
+                customerEmail: effectiveCustomerEmail,
                 ...slot,
             });
-            setBookingForm({ customerName: user?.name || "", customerEmail: user?.email || "", service: "", notes: "" });
+            setBookingForm({ customerName: undefined, customerEmail: undefined, service: "", notes: "" });
             setSelectedSlot("");
             setMessage("Booking created successfully. The provider has been notified. View your appointment under Bookings.");
             const response = await fetch(`${API_URL}/api/providers/${providerId}/availability`);
@@ -130,14 +127,18 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
                 },
                 body: JSON.stringify({
                     ...reviewForm,
+                    reviewerName: effectiveReviewerName,
                     rating: Number(reviewForm.rating),
                 }),
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.message || "Review could not be submitted.");
             setReviews([data.review, ...reviews]);
-            setReviewForm({ bookingId: "", reviewerName: user?.name || "", rating: "5", comment: "" });
+            setReviewForm({ bookingId: "", reviewerName: undefined, rating: "5", comment: "" });
             setMessage("Review submitted successfully! Thank you for your feedback.");
+            if (onRefreshProviders) {
+                await onRefreshProviders();
+            }
         } catch (error) {
             setFormError(error.message);
         }
@@ -165,7 +166,7 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
 
             <div className="details-box">
                 <p><strong>Location:</strong> {provider.location}</p>
-                <p><strong>Hourly rate:</strong> ${provider.hourlyRate}</p>
+                <p><strong>Hourly rate:</strong> ₹{provider.hourlyRate}</p>
                 <p><strong>Rating:</strong> {provider.reviewCount && typeof provider.averageRating === "number" ? `${provider.averageRating.toFixed(1)} / 5 from ${provider.reviewCount} reviews` : "No reviews yet"}</p>
                 {provider.phone && <p><strong>Phone:</strong> {provider.phone}</p>}
                 {provider.email && <p><strong>Email:</strong> {provider.email}</p>}
@@ -205,11 +206,11 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
                 <form className="provider-form booking-form" onSubmit={handleBookingSubmit}>
                     <div className="form-group">
                         <label htmlFor="customerName">Your name</label>
-                        <input id="customerName" value={bookingForm.customerName} onChange={event => setBookingForm({ ...bookingForm, customerName: event.target.value })} required />
+                        <input id="customerName" value={effectiveCustomerName} onChange={event => setBookingForm({ ...bookingForm, customerName: event.target.value })} required />
                     </div>
                     <div className="form-group">
                         <label htmlFor="customerEmail">Email</label>
-                        <input id="customerEmail" type="email" value={bookingForm.customerEmail} onChange={event => setBookingForm({ ...bookingForm, customerEmail: event.target.value })} required />
+                        <input id="customerEmail" type="email" value={effectiveCustomerEmail} onChange={event => setBookingForm({ ...bookingForm, customerEmail: event.target.value })} required />
                     </div>
                     <div className="form-group">
                         <label htmlFor="service">Service</label>
@@ -272,7 +273,7 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
                         </div>
                         <div className="form-group">
                             <label htmlFor="reviewerName">Your name</label>
-                            <input id="reviewerName" value={reviewForm.reviewerName} onChange={event => setReviewForm({ ...reviewForm, reviewerName: event.target.value })} required />
+                            <input id="reviewerName" value={effectiveReviewerName} onChange={event => setReviewForm({ ...reviewForm, reviewerName: event.target.value })} required />
                         </div>
                         <div className="form-group">
                             <label htmlFor="rating">Rating (1 to 5)</label>

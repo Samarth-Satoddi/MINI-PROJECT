@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../context/AuthContext";
 import { API_URL } from "../config/api";
+import { SERVICE_CATEGORIES } from "../config/categories";
 
 /* ─── tiny helpers ─────────────────────────────────────── */
 function StatusBadge({ status }) {
@@ -49,40 +50,71 @@ function ProviderDashboard() {
   const [availabilitySlots, setAvailabilitySlots] = useState([]);
   const [newSlot,           setNewSlot]           = useState({ date: "", startTime: "", endTime: "" });
 
-  useEffect(() => { loadDashboardData(); }, []);
+  const fetchDashboardSnapshot = useCallback(async () => {
+    const [provRes, bookRes, notifRes] = await Promise.all([
+      fetch(`${API_URL}/api/providers/me`,   { headers: { Authorization: `Bearer ${token}` } }),
+      fetch(`${API_URL}/api/bookings`,        { headers: { Authorization: `Bearer ${token}` } }),
+      fetch(`${API_URL}/api/notifications`,   { headers: { Authorization: `Bearer ${token}` } }),
+    ]);
+    const [provData, bookData, notifData] = await Promise.all([
+      provRes.json(),
+      bookRes.json(),
+      notifRes.json(),
+    ]);
+    return { provRes, provData, bookRes, bookData, notifRes, notifData };
+  }, [token]);
 
-  async function loadDashboardData() {
-    setLoading(true); setError("");
+  const applyDashboardSnapshot = useCallback(({ provRes, provData, bookRes, bookData, notifRes, notifData }) => {
+    if (provRes.ok) {
+      setProvider(provData);
+      setAvailabilitySlots(provData.availability || []);
+      setProfileForm({
+        name:        provData.name        || "",
+        category:    provData.category    || "",
+        location:    provData.location    || "",
+        hourlyRate:  provData.hourlyRate  ?? "",
+        phone:       provData.phone       || "",
+        email:       provData.email       || "",
+        services:    Array.isArray(provData.services) ? provData.services.join(", ") : "",
+        description: provData.description || "",
+      });
+    } else {
+      setError(provData.message || "Could not load provider profile.");
+    }
+
+    if (bookRes.ok)                              setBookings(bookData);
+    if (notifRes.ok && Array.isArray(notifData)) setNotifications(notifData);
+  }, []);
+
+  const loadDashboardData = useCallback(async () => {
+    setLoading(true);
+    setError("");
     try {
-      const [provRes, bookRes, notifRes] = await Promise.all([
-        fetch(`${API_URL}/api/providers/me`,   { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${API_URL}/api/bookings`,        { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${API_URL}/api/notifications`,   { headers: { Authorization: `Bearer ${token}` } }),
-      ]);
-      const provData  = await provRes.json();
-      const bookData  = await bookRes.json();
-      const notifData = await notifRes.json();
+      const snapshot = await fetchDashboardSnapshot();
+      applyDashboardSnapshot(snapshot);
+    } catch (err) {
+      setError(err.message || "Failed to load dashboard.");
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchDashboardSnapshot, applyDashboardSnapshot]);
 
-      if (provRes.ok) {
-        setProvider(provData);
-        setAvailabilitySlots(provData.availability || []);
-        setProfileForm({
-          name:        provData.name        || "",
-          category:    provData.category    || "",
-          location:    provData.location    || "",
-          hourlyRate:  provData.hourlyRate  ?? "",
-          phone:       provData.phone       || "",
-          email:       provData.email       || "",
-          services:    Array.isArray(provData.services) ? provData.services.join(", ") : "",
-          description: provData.description || "",
-        });
-      } else { setError(provData.message || "Could not load provider profile."); }
-
-      if (bookRes.ok)                              setBookings(bookData);
-      if (notifRes.ok && Array.isArray(notifData)) setNotifications(notifData);
-    } catch (err) { setError(err.message || "Failed to load dashboard."); }
-    finally        { setLoading(false); }
-  }
+  useEffect(() => {
+    let isCurrent = true;
+    fetchDashboardSnapshot()
+      .then(snapshot => {
+        if (!isCurrent) return;
+        setError("");
+        applyDashboardSnapshot(snapshot);
+      })
+      .catch(err => {
+        if (isCurrent) setError(err.message || "Failed to load dashboard.");
+      })
+      .finally(() => {
+        if (isCurrent) setLoading(false);
+      });
+    return () => { isCurrent = false; };
+  }, [fetchDashboardSnapshot, applyDashboardSnapshot]);
 
   /* ── notifications ──────────────────────────────────── */
   async function handleMarkNotificationRead(id) {
@@ -91,7 +123,10 @@ function ProviderDashboard() {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       });
-      if (res.ok) setNotifications(prev => prev.map(n => n._id === id ? { ...n, isRead: true } : n));
+      if (res.ok) {
+        setNotifications(prev => prev.map(n => n._id === id ? { ...n, isRead: true } : n));
+        window.dispatchEvent(new Event("notifications-updated"));
+      }
     } catch (err) { console.error("Mark-read failed", err); }
   }
 
@@ -101,7 +136,10 @@ function ProviderDashboard() {
         method: "PATCH",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       });
-      if (res.ok) setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      if (res.ok) {
+        setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+        window.dispatchEvent(new Event("notifications-updated"));
+      }
     } catch (err) { console.error("Mark-all-read failed", err); }
   }
 
@@ -280,8 +318,8 @@ function ProviderDashboard() {
       <section className="db-stats-grid">
         <StatCard icon="📅" label="Total Bookings"  value={bookings.length}          sub={`${upcomingBooks.length} upcoming`} />
         <StatCard icon="🕐" label="Available Slots" value={openSlots}                 sub={`of ${availabilitySlots.length} total`} />
-        <StatCard icon="⭐" label="Rating"           value={provider?.rating ? `${provider.rating} / 5` : "—"}  sub={provider?.rating ? "Average rating" : "No ratings yet"} />
-        <StatCard icon="💰" label="Hourly Rate"      value={provider?.hourlyRate ? `$${provider.hourlyRate}/hr` : "—"} />
+        <StatCard icon="⭐" label="Rating"           value={provider?.reviewCount > 0 ? `${Number(provider.averageRating).toFixed(1)} / 5` : "—"}  sub={provider?.reviewCount > 0 ? `From ${provider.reviewCount} review${provider.reviewCount === 1 ? "" : "s"}` : "No ratings yet"} />
+        <StatCard icon="💰" label="Hourly Rate"      value={provider?.hourlyRate ? `₹${provider.hourlyRate}/hr` : "—"} />
       </section>
 
       {/* ── TABS ────────────────────────────────────────── */}
@@ -338,9 +376,9 @@ function ProviderDashboard() {
                     <select id="edit-category" required value={profileForm.category}
                       onChange={e => setProfileForm({ ...profileForm, category: e.target.value })}>
                       <option value="">Select category</option>
-                      <option>Electrician</option><option>Plumber</option>
-                      <option>Tutor</option><option>Cleaner</option>
-                      <option>Carpenter</option><option>Other</option>
+                      {SERVICE_CATEGORIES.map(category => (
+                        <option key={category} value={category}>{category}</option>
+                      ))}
                     </select>
                   </div>
                   <div className="form-group">
@@ -349,7 +387,7 @@ function ProviderDashboard() {
                       onChange={e => setProfileForm({ ...profileForm, location: e.target.value })} />
                   </div>
                   <div className="form-group">
-                    <label htmlFor="edit-hourlyRate">Hourly Rate ($)</label>
+                    <label htmlFor="edit-hourlyRate">Hourly Rate (₹)</label>
                     <input id="edit-hourlyRate" type="number" min="0" required value={profileForm.hourlyRate}
                       onChange={e => setProfileForm({ ...profileForm, hourlyRate: e.target.value })} />
                   </div>
@@ -392,7 +430,7 @@ function ProviderDashboard() {
                 </div>
                 <div className="db-profile-row">
                   <span className="db-profile-label">💰 Hourly Rate</span>
-                  <span>{provider?.hourlyRate ? `$${provider.hourlyRate}/hr` : "—"}</span>
+                  <span>{provider?.hourlyRate ? `₹${provider.hourlyRate}/hr` : "—"}</span>
                 </div>
                 <div className="db-profile-row">
                   <span className="db-profile-label">📞 Phone</span>

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import EventCard from "./EventCard";
+import { SERVICE_CATEGORIES } from "../config/categories";
 
 function EventSection({ providers, title = "Find a local professional" }) {
   const [searchText, setSearchText] = useState("");
@@ -47,12 +48,9 @@ function EventSection({ providers, title = "Find a local professional" }) {
           onChange={event => setSelectedCategory(event.target.value)}
         >
           <option value="All">All services</option>
-          <option>Electrician</option>
-          <option>Tutor</option>
-          <option>Cleaner</option>
-          <option>Plumber</option>
-          <option>Carpenter</option>
-          <option>Other</option>
+          {SERVICE_CATEGORIES.map(category => (
+            <option key={category} value={category}>{category}</option>
+          ))}
         </select>
         <input
           type="search"

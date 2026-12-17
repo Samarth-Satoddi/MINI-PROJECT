@@ -1,4 +1,5 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { SERVICE_CATEGORIES } from "../config/categories";
 
 const emptyProvider = {
   name: "",
@@ -11,43 +12,37 @@ const emptyProvider = {
   description: "",
 };
 
+function getInitialFormData(editingProvider) {
+  if (!editingProvider) return emptyProvider;
+  return {
+    name: editingProvider.name || "",
+    category: editingProvider.category || "",
+    location: editingProvider.location || "",
+    hourlyRate: editingProvider.hourlyRate ?? "",
+    phone: editingProvider.phone || "",
+    email: editingProvider.email || "",
+    services: Array.isArray(editingProvider.services) ? editingProvider.services.join(", ") : "",
+    description: editingProvider.description || "",
+  };
+}
+
+function getInitialAvailability(editingProvider) {
+  if (Array.isArray(editingProvider?.availability) && editingProvider.availability.length > 0) {
+    return editingProvider.availability.map(slot => ({
+      date: slot.date || "",
+      startTime: slot.startTime || "",
+      endTime: slot.endTime || "",
+      isAvailable: slot.isAvailable !== undefined ? slot.isAvailable : true,
+    }));
+  }
+  return [{ date: "", startTime: "", endTime: "" }];
+}
+
 function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelEdit }) {
-  const [formData, setFormData] = useState(emptyProvider);
-  const [availability, setAvailability] = useState([
-    { date: "", startTime: "", endTime: "" },
-  ]);
+  const [formData, setFormData] = useState(() => getInitialFormData(editingProvider));
+  const [availability, setAvailability] = useState(() => getInitialAvailability(editingProvider));
   const [formError, setFormError] = useState("");
   const [message, setMessage] = useState("");
-
-  useEffect(() => {
-    if (editingProvider) {
-      setFormData({
-        name: editingProvider.name || "",
-        category: editingProvider.category || "",
-        location: editingProvider.location || "",
-        hourlyRate: editingProvider.hourlyRate ?? "",
-        phone: editingProvider.phone || "",
-        email: editingProvider.email || "",
-        services: Array.isArray(editingProvider.services) ? editingProvider.services.join(", ") : "",
-        description: editingProvider.description || "",
-      });
-      if (Array.isArray(editingProvider.availability) && editingProvider.availability.length > 0) {
-        setAvailability(editingProvider.availability.map(slot => ({
-          date: slot.date || "",
-          startTime: slot.startTime || "",
-          endTime: slot.endTime || "",
-          isAvailable: slot.isAvailable !== undefined ? slot.isAvailable : true,
-        })));
-      } else {
-        setAvailability([{ date: "", startTime: "", endTime: "" }]);
-      }
-      setFormError("");
-      setMessage("");
-    } else {
-      setFormData(emptyProvider);
-      setAvailability([{ date: "", startTime: "", endTime: "" }]);
-    }
-  }, [editingProvider]);
 
   function handleChange(event) {
     setFormData({ ...formData, [event.target.name]: event.target.value });
@@ -96,7 +91,7 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
         await onAddProvider(payload);
         setFormData(emptyProvider);
         setAvailability([{ date: "", startTime: "", endTime: "" }]);
-        setMessage("Profile published successfully! You are now listed in the directory.");
+        setMessage("Profile submitted successfully! Your listing is pending admin approval before appearing in public search.");
       }
     } catch (error) {
       setFormError(error.message);
@@ -118,12 +113,9 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
           <label htmlFor="category">Service category</label>
           <select id="category" name="category" value={formData.category} onChange={handleChange} required>
             <option value="">Choose a service</option>
-            <option>Electrician</option>
-            <option>Tutor</option>
-            <option>Cleaner</option>
-            <option>Plumber</option>
-            <option>Carpenter</option>
-            <option>Other</option>
+            {SERVICE_CATEGORIES.map(category => (
+              <option key={category} value={category}>{category}</option>
+            ))}
           </select>
         </div>
 
@@ -133,7 +125,7 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
         </div>
 
         <div className="form-group">
-          <label htmlFor="hourlyRate">Hourly rate ($)</label>
+          <label htmlFor="hourlyRate">Hourly rate (₹)</label>
           <input id="hourlyRate" name="hourlyRate" type="number" min="0" value={formData.hourlyRate} onChange={handleChange} required />
         </div>
 

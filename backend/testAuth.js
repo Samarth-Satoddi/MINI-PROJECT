@@ -1,16 +1,20 @@
-const jwt = require("jsonwebtoken");
-const bcrypt = require("bcryptjs");
+const dns = require("dns");
+const path = require("path");
+const mongoose = require("mongoose");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
+if (process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
+    dns.setServers(["8.8.8.8"]);
+}
+
 const User = require("./models/User");
 const Provider = require("./models/Provider");
-const Booking = require("./models/Booking");
-const Review = require("./models/Review");
 
 const API_BASE = "http://localhost:5000";
 
-async function post(path, body, token) {
+async function post(pathUrl, body, token) {
     const headers = { "Content-Type": "application/json" };
     if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(`${API_BASE}${pathUrl}`, {
         method: "POST",
         headers,
         body: JSON.stringify(body)
@@ -19,28 +23,17 @@ async function post(path, body, token) {
     return { status: res.status, data };
 }
 
-async function get(path, token) {
+async function get(pathUrl, token) {
     const headers = {};
     if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(`${API_BASE}${path}`, { headers });
-    const data = await res.json().catch(() => ({}));
-    return { status: res.status, data };
-}
-
-async function put(path, body, token) {
-    const headers = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
-    const res = await fetch(`${API_BASE}${path}`, {
-        method: "PUT",
-        headers,
-        body: JSON.stringify(body)
-    });
+    const res = await fetch(`${API_BASE}${pathUrl}`, { headers });
     const data = await res.json().catch(() => ({}));
     return { status: res.status, data };
 }
 
 async function testAuth() {
     console.log("=== RUNNING AUTOMATED BACKEND AUTH & CRUD TESTS ===");
+    await mongoose.connect(process.env.MONGODB_URI);
 
     // Clean up test accounts if existing
     const testCustomerEmail = "testcustomer@example.com";
@@ -114,6 +107,11 @@ async function testAuth() {
     const pubProviders = await get("/api/providers");
     console.log("Find Services without login:", pubProviders.status === 200 && Array.isArray(pubProviders.data) ? "PASS" : "FAIL");
     console.log("Total approved providers accessible publicly:", pubProviders.data.length);
+
+    // Clean up test records
+    await User.deleteMany({ email: { $in: [testCustomerEmail, testProviderEmail] } });
+    await Provider.deleteMany({ email: testProviderEmail });
+    await mongoose.disconnect();
 
     console.log("=== BACKEND AUTH TESTS COMPLETE ===");
     process.exit(0);

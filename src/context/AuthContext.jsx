@@ -22,14 +22,14 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem("token")));
 
   useEffect(() => {
     if (!token) {
-      setLoading(false);
       return;
     }
 
+    let isCurrent = true;
     fetch(`${API_URL}/api/auth/me`, {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -42,6 +42,7 @@ export function AuthProvider({ children }) {
         return res.json();
       })
       .then(data => {
+        if (!isCurrent) return;
         setUser(data.user);
         setProviderProfile(data.provider);
         localStorage.setItem("user", JSON.stringify(data.user));
@@ -52,11 +53,15 @@ export function AuthProvider({ children }) {
         }
       })
       .catch(() => {
-        logout();
+        if (isCurrent) logout();
       })
       .finally(() => {
-        setLoading(false);
+        if (isCurrent) setLoading(false);
       });
+
+    return () => {
+      isCurrent = false;
+    };
   }, [token]);
 
   function login(authData) {

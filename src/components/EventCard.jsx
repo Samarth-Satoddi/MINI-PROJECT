@@ -11,7 +11,7 @@ function EventCard({ provider }) {
 
       <div className="provider-details">
         <p><strong>Location:</strong> {provider.location}</p>
-        <p><strong>Rate:</strong> ${provider.hourlyRate}/hour</p>
+        <p><strong>Rate:</strong> ₹{provider.hourlyRate}/hour</p>
         <p>
           <strong>Rating:</strong>{" "}
           {provider?.reviewCount > 0 && typeof provider?.averageRating === "number"

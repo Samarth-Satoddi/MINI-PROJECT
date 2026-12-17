@@ -23,7 +23,7 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
         if (onRefreshBookings) {
             onRefreshBookings();
         }
-    }, []);
+    }, [onRefreshBookings]);
 
     function handleStartEdit(booking) {
         setEditingBookingId(booking._id);
@@ -159,7 +159,7 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
                                         ✏️ Update Booking Details
                                     </h3>
                                     <form onSubmit={handleSaveEdit}>
-                                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px", marginBottom: "12px" }}>
+                                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "12px", marginBottom: "12px" }}>
                                             <div className="form-group">
                                                 <label htmlFor={`edit-date-${booking._id}`}>Date</label>
                                                 <input

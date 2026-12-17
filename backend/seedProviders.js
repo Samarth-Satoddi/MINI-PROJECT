@@ -1,6 +1,9 @@
-require("dotenv").config();
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
 const dns = require("dns");
-dns.setServers(["8.8.8.8"]);
+if (process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
+    dns.setServers(["8.8.8.8"]);
+}
 
 const mongoose = require("mongoose");
 const Provider = require("./models/Provider");
@@ -144,15 +147,18 @@ const serviceOrder = [
     "Gardener"
 ];
 
+function formatOffsetDate(daysAhead) {
+    const d = new Date(Date.now() + daysAhead * 86400000);
+    return d.toISOString().slice(0, 10);
+}
+
 function generateAvailability(index) {
-    const day1 = (10 + (index % 15)).toString().padStart(2, "0");
-    const day2 = (11 + (index % 15)).toString().padStart(2, "0");
-    const day3 = (12 + (index % 15)).toString().padStart(2, "0");
+    const offset = 1 + (index % 14);
 
     return [
-        { date: `2026-10-${day1}`, startTime: "09:00", endTime: "11:00", isAvailable: true },
-        { date: `2026-10-${day2}`, startTime: "11:30", endTime: "13:30", isAvailable: true },
-        { date: `2026-10-${day3}`, startTime: "15:00", endTime: "17:00", isAvailable: true }
+        { date: formatOffsetDate(offset), startTime: "09:00", endTime: "11:00", isAvailable: true },
+        { date: formatOffsetDate(offset + 1), startTime: "11:30", endTime: "13:30", isAvailable: true },
+        { date: formatOffsetDate(offset + 2), startTime: "15:00", endTime: "17:00", isAvailable: true }
     ];
 }
 
