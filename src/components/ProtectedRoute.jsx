@@ -1,23 +1,33 @@
 import { Navigate, useLocation } from "react-router";
 import { useAuth } from "../context/AuthContext";
-import { PageShellSkeleton } from "./LoadingSkeletons";
 
-export function ProtectedRoute({ children, allowedRole, redirectPath }) {
+export default function ProtectedRoute({ children, allowedRoles }) {
   const { isAuthenticated, user, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
-    return <PageShellSkeleton />;
+    return (
+      <div className="page-container">
+        <div className="loading-banner">Verifying session...</div>
+      </div>
+    );
   }
 
   if (!isAuthenticated) {
-    const fallback = redirectPath || (allowedRole === "provider" ? "/provider/login" : "/customer/login");
-    return <Navigate to={fallback} state={{ from: location.pathname }} replace />;
+    const isProviderRoute = location.pathname.startsWith("/provider");
+    const isAdminRoute = location.pathname.startsWith("/admin");
+    const loginPath = isAdminRoute ? "/admin" : isProviderRoute ? "/provider/login" : "/customer/login";
+    return <Navigate to={loginPath} state={{ from: location }} replace />;
   }
 
-  if (allowedRole && user?.role !== allowedRole) {
-    const fallback = user?.role === "provider" ? "/provider/dashboard" : "/services";
-    return <Navigate to={fallback} replace />;
+  if (Array.isArray(allowedRoles) && !allowedRoles.includes(user?.role)) {
+    const fallbackRoute =
+      user?.role === "provider"
+        ? "/provider-dashboard"
+        : user?.role === "admin"
+          ? "/admin"
+          : "/bookings";
+    return <Navigate to={fallbackRoute} replace />;
   }
 
   return children;

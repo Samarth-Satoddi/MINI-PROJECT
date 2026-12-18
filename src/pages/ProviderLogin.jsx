@@ -1,101 +1,103 @@
 import { useState } from "react";
-import { Link, useNavigate, useLocation } from "react-router";
-import { useAuth } from "../context/AuthContext";
-
+import { Link, useNavigate } from "react-router";
 import { API_URL } from "../config/api";
+import { useAuth } from "../context/AuthContext";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
-function ProviderLogin() {
+export default function ProviderLogin() {
+  useDocumentTitle("Provider Sign In");
+  const { login } = useAuth();
+  const navigate = useNavigate();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  const { login } = useAuth();
-  const navigate = useNavigate();
-  const location = useLocation();
-
-  const from = location.state?.from || "/provider/dashboard";
+  const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
-    setLoading(true);
+    if (!email.trim() || !password) {
+      setError("Please enter your registered provider email and password.");
+      return;
+    }
 
+    setSubmitting(true);
     try {
       const response = await fetch(`${API_URL}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: email.trim(), password })
       });
-
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.message || "Login failed.");
+        setError(data.message || "Invalid login credentials.");
+        return;
       }
 
-      if (data.user.role !== "provider") {
-        throw new Error("This login is for service providers. Please use the Customer Login.");
+      if (data.user?.role !== "provider") {
+        setError("This account is registered as a customer or admin, not a service provider.");
+        return;
       }
 
-      login(data);
-      navigate(from, { replace: true });
-    } catch (err) {
-      setError(err.message);
+      login(data.token, data.user, data.provider);
+      navigate("/provider-dashboard", { replace: true });
+    } catch {
+      setError("Unable to sign in right now. Please try again.");
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   }
 
   return (
-    <main className="page-shell page-enter">
-      <section className="page-heading">
-        <p className="section-label">Provider Portal</p>
-        <h1>Provider Login</h1>
-        <p>Log in to access your provider dashboard, manage bookings, and update availability.</p>
-      </section>
+    <div className="auth-page page-enter">
+      <div className="auth-card">
+        <h1>Provider Workspace Sign In</h1>
+        <p className="auth-subtitle">Manage bookings, weekly schedules, pricing, and customer reviews.</p>
 
-      <section className="provider-form-section auth-form-section">
-        <form className={`provider-form${error ? " form-has-error" : ""}`} onSubmit={handleSubmit}>
-          {error && <p className="form-error" key={error}>{error}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
 
-          <div className="form-group full-width">
-            <label htmlFor="provider-login-email">Email Address</label>
+        <form onSubmit={handleSubmit} className="auth-form">
+          <div className="form-group">
+            <label htmlFor="prov-login-email">Business / Account Email</label>
             <input
-              id="provider-login-email"
+              id="prov-login-email"
               type="email"
-              required
               value={email}
-              onChange={e => setEmail(e.target.value)}
-              placeholder="ramesh@example.com"
-            />
-          </div>
-
-          <div className="form-group full-width">
-            <label htmlFor="provider-login-password">Password</label>
-            <input
-              id="provider-login-password"
-              type="password"
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="pro@example.com"
               required
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="••••••••"
+              disabled={submitting}
             />
           </div>
 
-          <button className="submit-button" type="submit" disabled={loading}>
-            {loading ? "Logging in..." : "Log In as Provider"}
-          </button>
+          <div className="form-group">
+            <label htmlFor="prov-login-pw">Password</label>
+            <input
+              id="prov-login-pw"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter password"
+              required
+              disabled={submitting}
+            />
+          </div>
 
-          <p className="auth-switch-text">
-            Not registered yet? <Link to="/provider/register">Register as a Provider</Link>
-          </p>
-          <p className="auth-switch-text secondary">
-            Are you a customer? <Link to="/customer/login">Customer Login</Link>
-          </p>
+          <div className="auth-helper-row">
+            <Link to="/forgot-password" className="text-link">Forgot password?</Link>
+          </div>
+
+          <button type="submit" className="submit-button" disabled={submitting}>
+            {submitting ? "Signing In..." : "Open Provider Dashboard"}
+          </button>
         </form>
-      </section>
-    </main>
+
+        <div className="auth-footer">
+          <p>Want to join as a verified pro? <Link to="/provider/register">Apply as Provider</Link></p>
+          <p>Looking to book a service? <Link to="/customer/login">Customer Sign In</Link></p>
+        </div>
+      </div>
+    </div>
   );
 }
-
-export default ProviderLogin;

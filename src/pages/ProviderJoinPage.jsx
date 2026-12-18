@@ -1,149 +1,41 @@
-import { useState } from "react";
 import { Link } from "react-router";
-import EventForm from "../components/EventForm";
-import { FeedbackToast } from "../components/FeedbackToast";
-import { useAuth } from "../context/AuthContext";
+import { CalendarIcon, ChartIcon, ShieldCheckIcon } from "../components/Icons";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
-function ProviderJoinPage({
-    providers = [],
-    onAddProvider,
-    onUpdateProvider,
-    onDeleteProvider,
-}) {
-    const { isProvider, user } = useAuth();
-    const [editingProvider, setEditingProvider] = useState(null);
-    const [actionMessage, setActionMessage] = useState("");
-    const [actionError, setActionError] = useState("");
+export default function ProviderJoinPage() {
+  useDocumentTitle("Become a Verified Service Provider");
 
-    function canManageProvider(provider) {
-        return Boolean(isProvider && user?._id && provider.userId && provider.userId === user._id);
-    }
+  return (
+    <div className="page-container page-enter">
+      <section className="about-hero-card">
+        <span className="hero-eyebrow">For Skilled Professionals</span>
+        <h1>Grow Your Local Service Business With Verified Bookings</h1>
+        <p>
+          Join Local Services Marketplace to publish service pricing, automate weekly recurring slots in IST, accept or decline appointments cleanly, and build verified customer trust.
+        </p>
+        <div className="cta-banner-actions">
+          <Link to="/provider/register" className="hero-button">Apply as Provider</Link>
+          <Link to="/provider/login" className="secondary-button">Existing Provider Sign In</Link>
+        </div>
+      </section>
 
-    function handleStartEdit(provider) {
-        setEditingProvider(provider);
-        setActionMessage(`Editing provider: ${provider.name}`);
-        setActionError("");
-        const formElement = document.getElementById("provider-form");
-        if (formElement) {
-            formElement.scrollIntoView({ behavior: "smooth" });
-        }
-    }
-
-    function handleCancelEdit() {
-        setEditingProvider(null);
-        setActionMessage("");
-        setActionError("");
-    }
-
-    async function handleDelete(provider) {
-        const confirmed = window.confirm(
-            `Are you sure you want to delete "${provider.name}"? This will also remove their bookings and reviews.`
-        );
-        if (!confirmed) return;
-
-        setActionMessage("");
-        setActionError("");
-
-        try {
-            if (onDeleteProvider) {
-                await onDeleteProvider(provider._id);
-                setActionMessage(`Provider "${provider.name}" has been deleted.`);
-                if (editingProvider && editingProvider._id === provider._id) {
-                    setEditingProvider(null);
-                }
-            }
-        } catch (error) {
-            setActionError(error.message || "Failed to delete provider.");
-        }
-    }
-
-    return (
-        <main className="page-shell page-enter">
-            <section className="page-heading join-heading">
-                <p className="section-label">For local professionals</p>
-                <h1>Offer your services nearby</h1>
-                <p>
-                    Submit a service provider profile for admin verification, or{" "}
-                    <Link to={isProvider ? "/provider/dashboard" : "/provider/register"}>
-                        {isProvider ? "open your Provider Dashboard" : "register a full Provider Account"}
-                    </Link>{" "}
-                    to manage bookings, availability, and notifications.
-                </p>
-            </section>
-
-            {actionMessage && <p className="form-success banner-message" key={actionMessage}>{actionMessage}</p>}
-            {actionError && <p className="form-error banner-message" key={actionError}>{actionError}</p>}
-            <FeedbackToast message={actionMessage} />
-
-            <EventForm
-                key={editingProvider?._id || "new"}
-                onAddProvider={onAddProvider}
-                onUpdateProvider={onUpdateProvider}
-                editingProvider={editingProvider}
-                onCancelEdit={handleCancelEdit}
-            />
-
-            <section className="profile-section manage-providers-section">
-                <p className="section-label">Manage listings</p>
-                <h2>Current approved providers ({providers.length})</h2>
-
-                {providers.length === 0 ? (
-                    <p className="empty-message">No approved providers currently registered.</p>
-                ) : (
-                    <div className="manage-provider-grid">
-                        {providers.map(provider => {
-                            const isOwner = canManageProvider(provider);
-                            return (
-                                <article className="manage-provider-card" key={provider._id}>
-                                    <div className="manage-provider-header">
-                                        <span className="provider-category">{provider.category}</span>
-                                        <span className="provider-rate">₹{provider.hourlyRate}/hr</span>
-                                    </div>
-
-                                    <h3>{provider.name}</h3>
-                                    <p className="manage-location">📍 {provider.location}</p>
-
-                                    {provider.phone && <p className="manage-meta">📞 {provider.phone}</p>}
-                                    {provider.email && <p className="manage-meta">✉️ {provider.email}</p>}
-
-                                    {provider.services?.length > 0 && (
-                                        <p className="manage-services">
-                                            <strong>Services:</strong> {provider.services.join(", ")}
-                                        </p>
-                                    )}
-
-                                    <div className="manage-card-actions">
-                                        {isOwner ? (
-                                            <>
-                                                <button
-                                                    type="button"
-                                                    className="edit-provider-btn"
-                                                    onClick={() => handleStartEdit(provider)}
-                                                >
-                                                    ✏️ Update Provider
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="delete-provider-btn"
-                                                    onClick={() => handleDelete(provider)}
-                                                >
-                                                    🗑️ Delete
-                                                </button>
-                                            </>
-                                        ) : (
-                                            <Link className="details-button" style={{ width: "100%" }} to={`/providers/${provider._id}`}>
-                                                View Listing & Availability
-                                            </Link>
-                                        )}
-                                    </div>
-                                </article>
-                            );
-                        })}
-                    </div>
-                )}
-            </section>
-        </main>
-    );
+      <div className="steps-grid">
+        <article className="step-card">
+          <ShieldCheckIcon size={24} className="about-card-icon" />
+          <h3>Verified Trust Badge</h3>
+          <p>Once reviewed and approved by the platform admin, your verified badge helps local customers book confidently.</p>
+        </article>
+        <article className="step-card">
+          <CalendarIcon size={24} className="about-card-icon" />
+          <h3>Zero Slot Conflicts</h3>
+          <p>Manage single and weekly recurring time slots with built-in protection against removing booked windows.</p>
+        </article>
+        <article className="step-card">
+          <ChartIcon size={24} className="about-card-icon" />
+          <h3>Analytics &amp; Replies</h3>
+          <p>Monitor monthly completed jobs, estimated service revenue, and reply directly to verified reviews.</p>
+        </article>
+      </div>
+    </div>
+  );
 }
-
-export default ProviderJoinPage;

@@ -487,7 +487,6 @@ async function runTests() {
         availability: [
           { date: "2020-01-01", startTime: "09:00", endTime: "11:00", isAvailable: true },
           { date: futureDate1, startTime: "09:00", endTime: "11:00", isAvailable: true },
-          { date: futureDate1, startTime: "10:00", endTime: "12:00", isAvailable: true },
           { date: futureDate2, startTime: "09:00", endTime: "11:00", isAvailable: true },
           { date: futureDate2, startTime: "14:00", endTime: "16:00", isAvailable: true }
         ]
@@ -497,6 +496,11 @@ async function runTests() {
   const regProvData = await regProvRes.json();
   const regProvId = regProvData.provider._id;
   const regProvToken = regProvData.token;
+  // Seed an overlapping slot directly in DB so the concurrent booking overlap lock guard is exercised
+  await Provider.updateOne(
+    { _id: regProvId },
+    { $push: { availability: { date: futureDate1, startTime: "10:00", endTime: "12:00", isAvailable: true } } }
+  );
   await fetch(`${API_BASE}/api/admin/providers/${regProvId}/verification`, {
     method: "PUT",
     headers: { "Content-Type": "application/json", "x-admin-key": adminKey },

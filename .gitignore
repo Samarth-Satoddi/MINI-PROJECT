@@ -35,5 +35,8 @@ backend/.env.production
 .vercel
 .env*
 !.env.example
+!backend/.env.example
 atlas-credentials.env
 .venv
+playwright-report
+test-results

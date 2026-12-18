@@ -1,26 +1,67 @@
-import { Link } from "react-router";
+import { useState } from "react";
+import { Link, useNavigate } from "react-router";
+import { SERVICE_CATEGORIES } from "../config/categories";
+import { MapPinIcon, SearchIcon, ShieldCheckIcon } from "./Icons";
 
-function Hero({ title, description }) {
-    return (
-        <section className="hero">
-            <div className="hero-main">
-                <p className="hero-label">Local services, on your schedule</p>
-                <h1>{title}</h1>
-                <p className="hero-description">{description}</p>
-                <Link className="hero-button" to="/services">
-                    Browse local providers <span aria-hidden="true">↗</span>
-                </Link>
-            </div>
+export default function Hero() {
+  const navigate = useNavigate();
+  const [searchText, setSearchText] = useState("");
+  const [cityText, setCityText] = useState("");
 
-            <div className="hero-services" aria-label="Popular local services">
-                <p className="hero-index-label">Find help with</p>
-                <div className="hero-service-row"><span>01</span><span>Electrical work</span><span>+</span></div>
-                <div className="hero-service-row"><span>02</span><span>Tutoring</span><span>+</span></div>
-                <div className="hero-service-row"><span>03</span><span>Home cleaning</span><span>+</span></div>
-                <div className="hero-service-row"><span>04</span><span>Repairs and more</span><span>+</span></div>
-            </div>
-        </section>
-    );
+  function handleSearchSubmit(e) {
+    e.preventDefault();
+    const params = new URLSearchParams();
+    if (searchText.trim()) params.set("search", searchText.trim());
+    if (cityText.trim()) params.set("location", cityText.trim());
+    navigate(`/services${params.toString() ? `?${params.toString()}` : ""}`);
+  }
+
+  return (
+    <section className="hero">
+      <div className="hero-inner">
+        <span className="hero-eyebrow">
+          <ShieldCheckIcon size={15} /> Admin-Verified Local Service Specialists
+        </span>
+        <h1>Find Trusted Local Home &amp; Repair Services Near You</h1>
+        <p>
+          Browse verified professionals, inspect transparent service rates, compare ratings, and reserve confirmed appointment slots with instant double-booking protection.
+        </p>
+
+        <form className="hero-search-bar" onSubmit={handleSearchSubmit} role="search" aria-label="Quick provider search">
+          <div className="hero-input-wrap">
+            <SearchIcon size={17} />
+            <input
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="What do you need? (e.g. Electrician, AC repair)"
+              aria-label="Search service or provider name"
+            />
+          </div>
+          <div className="hero-input-wrap hero-location-wrap">
+            <MapPinIcon size={17} />
+            <input
+              type="text"
+              value={cityText}
+              onChange={(e) => setCityText(e.target.value)}
+              placeholder="City / Area (e.g. Bangalore)"
+              aria-label="Filter by city or locality"
+            />
+          </div>
+          <button type="submit" className="hero-button">
+            Search Services
+          </button>
+        </form>
+
+        <div className="hero-quick-categories" aria-label="Popular categories">
+          <span>Popular:</span>
+          {SERVICE_CATEGORIES.slice(0, 6).map((cat) => (
+            <Link key={cat} to={`/services?category=${encodeURIComponent(cat)}`} className="hero-cat-pill">
+              {cat}
+            </Link>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
 }
-
-export default Hero;

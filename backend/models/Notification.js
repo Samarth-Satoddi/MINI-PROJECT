@@ -7,16 +7,21 @@ const notificationSchema = new mongoose.Schema({
         required: true,
         index: true
     },
+    recipientRole: {
+        type: String,
+        enum: ["provider", "customer", "admin"],
+        default: "provider"
+    },
     providerId: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "Provider",
-        required: true,
+        default: null,
         index: true
     },
     bookingId: {
         type: mongoose.Schema.Types.ObjectId,
         ref: "Booking",
-        required: true
+        default: null
     },
     type: {
         type: String,
@@ -33,11 +38,13 @@ const notificationSchema = new mongoose.Schema({
     },
     metadata: {
         customerName: { type: String, default: "" },
+        providerName: { type: String, default: "" },
         service: { type: String, default: "" },
         date: { type: String, default: "" },
         startTime: { type: String, default: "" },
         endTime: { type: String, default: "" },
         bookingStatus: { type: String, default: "pending" },
+        bookingRef: { type: String, default: "" },
         notes: { type: String, default: "" }
     },
     isRead: {

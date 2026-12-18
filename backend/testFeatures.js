@@ -215,13 +215,13 @@ async function runTests() {
         }
         testBookingDoc = bookData.booking;
 
-        // Check Notification created in DB
-        const notificationsForA = await Notification.find({ providerId: providerADoc._id });
-        if (notificationsForA.length !== 1) {
-            throw new Error(`Test 4 Failed: Expected exactly 1 notification for Provider A, got ${notificationsForA.length}`);
+        // Check Booking Notification created in DB (plus verification approval notification from Test 3)
+        const bookingNotifsForA = await Notification.find({ providerId: providerADoc._id, type: "NEW_BOOKING" });
+        if (bookingNotifsForA.length !== 1) {
+            throw new Error(`Test 4 Failed: Expected exactly 1 NEW_BOOKING notification for Provider A, got ${bookingNotifsForA.length}`);
         }
-        createdNotificationId = notificationsForA[0]._id;
-        console.log("✓ TEST 4 PASSED: Booking created successfully. Exactly 1 notification generated for Provider A.");
+        createdNotificationId = bookingNotifsForA[0]._id;
+        console.log("✓ TEST 4 PASSED: Booking created successfully. Exactly 1 booking notification generated for Provider A.");
 
         // --------------------------------------------------
         // TEST 5: Login as Provider A & View Notification
@@ -304,8 +304,8 @@ async function runTests() {
             headers: { "Authorization": `Bearer ${tokenProviderA}` }
         });
         const unreadBefore = await unreadBeforeRes.json();
-        if (unreadBefore.unreadCount !== 1) {
-            throw new Error(`Test 7 Failed: Expected 1 unread notification before, got ${unreadBefore.unreadCount}`);
+        if (unreadBefore.unreadCount < 1) {
+            throw new Error(`Test 7 Failed: Expected at least 1 unread notification before, got ${unreadBefore.unreadCount}`);
         }
 
         // Provider A marks it as read
@@ -325,10 +325,10 @@ async function runTests() {
             headers: { "Authorization": `Bearer ${tokenProviderA}` }
         });
         const unreadAfter = await unreadAfterRes.json();
-        if (unreadAfter.unreadCount !== 0) {
-            throw new Error(`Test 7 Failed: Expected 0 unread notifications after, got ${unreadAfter.unreadCount}`);
+        if (unreadAfter.unreadCount !== unreadBefore.unreadCount - 1) {
+            throw new Error(`Test 7 Failed: Expected ${unreadBefore.unreadCount - 1} unread notifications after, got ${unreadAfter.unreadCount}`);
         }
-        console.log("✓ TEST 7 PASSED: Provider A marked notification as read. Unread count decreased to 0.");
+        console.log(`✓ TEST 7 PASSED: Provider A marked notification as read. Unread count decreased from ${unreadBefore.unreadCount} to ${unreadAfter.unreadCount}.`);
 
         // --------------------------------------------------
         // TEST 8: Admin Rejects Provider B
@@ -406,6 +406,8 @@ async function runTests() {
         if (providerBUser) await User.findByIdAndDelete(providerBUser._id);
         if (customerUser) await User.findByIdAndDelete(customerUser._id);
         if (testBookingDoc) await Booking.findByIdAndDelete(testBookingDoc._id);
+        const notifIds = [providerADoc?._id, providerBDoc?._id].filter(Boolean);
+        if (notifIds.length > 0) await Notification.deleteMany({ providerId: { $in: notifIds } });
         if (createdNotificationId) await Notification.findByIdAndDelete(createdNotificationId);
 
         const finalProviderCount = await Provider.countDocuments();

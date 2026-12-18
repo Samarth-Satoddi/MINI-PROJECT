@@ -129,3 +129,6 @@ export function PageShellSkeleton() {
     </main>
   );
 }
+
+export const CardGridSkeleton = ProviderGridSkeleton;
+export const BookingsListSkeleton = AdminListSkeleton;

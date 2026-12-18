@@ -1,122 +1,143 @@
-import { createContext, useContext, useState, useEffect, useCallback } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { API_URL, handleAuthResponseStatus } from "../config/api";
 
 const AuthContext = createContext(null);
 
-import { API_URL } from "../config/api";
-
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem("token") || "");
-  const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem("user");
-    try {
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
-  const [providerProfile, setProviderProfile] = useState(() => {
-    const saved = localStorage.getItem("providerProfile");
-    try {
-      return saved ? JSON.parse(saved) : null;
-    } catch {
-      return null;
-    }
-  });
+  const [token, setToken] = useState(() => localStorage.getItem("token") || null);
+  const [user, setUser] = useState(null);
+  const [providerProfile, setProviderProfile] = useState(null);
   const [loading, setLoading] = useState(() => Boolean(localStorage.getItem("token")));
 
   const logout = useCallback(() => {
-    setToken("");
+    localStorage.removeItem("token");
+    setToken(null);
     setUser(null);
     setProviderProfile(null);
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    localStorage.removeItem("providerProfile");
+    setLoading(false);
   }, []);
 
-  useEffect(() => {
-    const handleAuthExpired = () => {
-      logout();
-    };
-    window.addEventListener("auth-expired", handleAuthExpired);
-    return () => {
-      window.removeEventListener("auth-expired", handleAuthExpired);
-    };
+  const login = useCallback((newToken, newUser, newProvider = null) => {
+    if (newToken) {
+      localStorage.setItem("token", newToken);
+      setToken(newToken);
+    }
+    setUser(newUser || null);
+    setProviderProfile(newProvider || null);
+    setLoading(false);
+  }, []);
+
+  const updateUser = useCallback((nextUser) => {
+    setUser((prev) => (typeof nextUser === "function" ? nextUser(prev) : nextUser));
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    const activeToken = localStorage.getItem("token");
+    if (!activeToken) return;
+
+    try {
+      const response = await fetch(`${API_URL}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${activeToken}` }
+      });
+      handleAuthResponseStatus(response.status);
+      if (response.ok) {
+        const data = await response.json();
+        setUser(data.user || null);
+        setProviderProfile(data.provider || null);
+      } else {
+        logout();
+      }
+    } catch {
+      // Keep current session silently if network is temporarily offline
+    } finally {
+      setLoading(false);
+    }
   }, [logout]);
 
   useEffect(() => {
-    if (!token) {
-      return;
-    }
-
-    let isCurrent = true;
-    fetch(`${API_URL}/api/auth/me`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    })
-      .then(async res => {
-        if (!res.ok) {
-          throw new Error("Session expired");
-        }
-        return res.json();
-      })
-      .then(data => {
-        if (!isCurrent) return;
-        setUser(data.user);
-        setProviderProfile(data.provider);
-        localStorage.setItem("user", JSON.stringify(data.user));
-        if (data.provider) {
-          localStorage.setItem("providerProfile", JSON.stringify(data.provider));
+    if (!token) return;
+    let active = true;
+    (async () => {
+      try {
+        const response = await fetch(`${API_URL}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        handleAuthResponseStatus(response.status);
+        if (!active) return;
+        if (response.ok) {
+          const data = await response.json();
+          setUser(data.user || null);
+          setProviderProfile(data.provider || null);
         } else {
-          localStorage.removeItem("providerProfile");
+          logout();
         }
-      })
-      .catch(() => {
-        if (isCurrent) logout();
-      })
-      .finally(() => {
-        if (isCurrent) setLoading(false);
-      });
-
+      } catch {
+        // Offline fallback
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
     return () => {
-      isCurrent = false;
+      active = false;
     };
   }, [token, logout]);
 
-  function login(authData) {
-    setToken(authData.token);
-    setUser(authData.user);
-    setProviderProfile(authData.provider || null);
+  useEffect(() => {
+    const onAuthExpired = () => logout();
+    window.addEventListener("auth-expired", onAuthExpired);
+    return () => window.removeEventListener("auth-expired", onAuthExpired);
+  }, [logout]);
 
-    localStorage.setItem("token", authData.token);
-    localStorage.setItem("user", JSON.stringify(authData.user));
-    if (authData.provider) {
-      localStorage.setItem("providerProfile", JSON.stringify(authData.provider));
-    } else {
-      localStorage.removeItem("providerProfile");
-    }
-  }
+  const favouriteIds = useMemo(
+    () => (Array.isArray(user?.favouriteProviders) ? user.favouriteProviders.map((id) => String(id)) : []),
+    [user]
+  );
+
+  const toggleFavourite = useCallback(
+    async (providerId) => {
+      if (!token) {
+        throw new Error("Please log in to save favourite providers.");
+      }
+      const res = await fetch(`${API_URL}/api/auth/favourites/${providerId}`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      handleAuthResponseStatus(res.status);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || "Could not update favourites.");
+      }
+      setUser((prev) => (prev ? { ...prev, favouriteProviders: data.favouriteProviders } : prev));
+      return data;
+    },
+    [token]
+  );
 
   const value = {
     token,
     user,
     providerProfile,
     setProviderProfile,
-    loading,
+    updateUser,
+    refreshProfile,
+    favouriteIds,
+    toggleFavourite,
+    loading: Boolean(token) && loading,
     isAuthenticated: Boolean(token && user),
-    isCustomer: user?.role === "customer",
-    isProvider: user?.role === "provider",
+    isCustomer: Boolean(token && user?.role === "customer"),
+    isProvider: Boolean(token && user?.role === "provider"),
+    isAdmin: Boolean(token && user?.role === "admin"),
     login,
-    logout,
+    logout
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error("useAuth must be used inside an AuthProvider");
   }
-  return context;
+  return ctx;
 }

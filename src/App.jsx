@@ -1,304 +1,86 @@
-import { useState, useEffect, useCallback } from "react";
-import { Routes, Route, Link } from "react-router";
-
+import { lazy, Suspense } from "react";
+import { Route, Routes } from "react-router";
 import "./App.css";
+import MainLayout from "./layouts/MainLayout";
+import ProtectedRoute from "./components/ProtectedRoute";
 
-import Navbar from "./components/Navbar";
-import Footer from "./components/Footer";
+const HomePage = lazy(() => import("./pages/HomePage"));
+const ServicesPage = lazy(() => import("./pages/ServicesPage"));
+const ProviderDetailsPage = lazy(() => import("./pages/ProviderDetailsPage"));
+const AboutPage = lazy(() => import("./pages/AboutPage"));
+const HelpFaqPage = lazy(() => import("./pages/HelpFaqPage"));
+const BookingsPage = lazy(() => import("./pages/BookingsPage"));
+const CustomerProfilePage = lazy(() => import("./pages/CustomerProfilePage"));
+const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage"));
+const CustomerLogin = lazy(() => import("./pages/CustomerLogin"));
+const CustomerRegister = lazy(() => import("./pages/CustomerRegister"));
+const ProviderLogin = lazy(() => import("./pages/ProviderLogin"));
+const ProviderRegister = lazy(() => import("./pages/ProviderRegister"));
+const ProviderJoinPage = lazy(() => import("./pages/ProviderJoinPage"));
+const ProviderDashboard = lazy(() => import("./pages/ProviderDashboard"));
+const AdminPage = lazy(() => import("./pages/AdminPage"));
+const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
-import HomePage from "./pages/HomePage";
-import EventsPage from "./pages/EventsPage";
-import EventDetailsPage from "./pages/EventDetailsPage";
-import AboutPage from "./pages/AboutPage";
-import BookingsPage from "./pages/BookingsPage";
-import ProviderJoinPage from "./pages/ProviderJoinPage";
-
-import CustomerRegister from "./pages/CustomerRegister";
-import CustomerLogin from "./pages/CustomerLogin";
-import ProviderRegister from "./pages/ProviderRegister";
-import ProviderLogin from "./pages/ProviderLogin";
-import ProviderDashboard from "./pages/ProviderDashboard";
-import AdminPage from "./pages/AdminPage";
-import { ProtectedRoute } from "./components/ProtectedRoute";
-import { useAuth } from "./context/AuthContext";
-
-import { API_URL, handleAuthResponseStatus } from "./config/api";
-
-async function apiRequest(path, options = {}) {
-    const token = localStorage.getItem("token");
-    const headers = {
-        "Content-Type": "application/json",
-        ...options.headers,
-    };
-
-    if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    const response = await fetch(`${API_URL}${path}`, {
-        ...options,
-        headers,
-    });
-    handleAuthResponseStatus(response, Boolean(token));
-    const data = await response.json().catch(() => ({}));
-
-    if (!response.ok) {
-        throw new Error(data.message || "The request could not be completed.");
-    }
-
-    return data;
+function PageLoader() {
+  return (
+    <div className="page-container">
+      <div className="loading-banner">Loading view...</div>
+    </div>
+  );
 }
 
-function App() {
-    const { token } = useAuth();
-    const [providers, setProviders] = useState([]);
-    const [providersLoaded, setProvidersLoaded] = useState(false);
-    const [bookings, setBookings] = useState([]);
-    const [loadError, setLoadError] = useState("");
+export default function App() {
+  return (
+    <MainLayout>
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/services" element={<ServicesPage />} />
+          <Route path="/provider/:providerId" element={<ProviderDetailsPage />} />
+          <Route path="/providers/:providerId" element={<ProviderDetailsPage />} />
+          <Route path="/about" element={<AboutPage />} />
+          <Route path="/help" element={<HelpFaqPage />} />
 
-    const loadProviders = useCallback(async () => {
-        try {
-            const data = await apiRequest("/api/providers");
-            setProviders(data);
-            setLoadError("");
-        } catch (error) {
-            setLoadError(error.message);
-        } finally {
-            setProvidersLoaded(true);
-        }
-    }, []);
+          <Route
+            path="/bookings"
+            element={
+              <ProtectedRoute allowedRoles={["customer"]}>
+                <BookingsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/profile"
+            element={
+              <ProtectedRoute allowedRoles={["customer", "provider", "admin"]}>
+                <CustomerProfilePage />
+              </ProtectedRoute>
+            }
+          />
 
-    const loadBookings = useCallback(async () => {
-        const currentToken = localStorage.getItem("token");
-        if (!currentToken) {
-            setBookings([]);
-            return;
-        }
-        try {
-            const data = await apiRequest("/api/bookings");
-            setBookings(data);
-        } catch {
-            setBookings([]);
-        }
-    }, []);
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/customer/login" element={<CustomerLogin />} />
+          <Route path="/login" element={<CustomerLogin />} />
+          <Route path="/customer/register" element={<CustomerRegister />} />
+          <Route path="/register" element={<CustomerRegister />} />
 
-    useEffect(() => {
-        let isCurrent = true;
+          <Route path="/provider/login" element={<ProviderLogin />} />
+          <Route path="/provider/register" element={<ProviderRegister />} />
+          <Route path="/provider-join" element={<ProviderJoinPage />} />
 
-        apiRequest("/api/providers")
-            .then(data => {
-                if (!isCurrent) return;
-                setProviders(data);
-                setLoadError("");
-            })
-            .catch(error => {
-                if (isCurrent) setLoadError(error.message);
-            })
-            .finally(() => {
-                if (isCurrent) setProvidersLoaded(true);
-            });
+          <Route
+            path="/provider-dashboard"
+            element={
+              <ProtectedRoute allowedRoles={["provider"]}>
+                <ProviderDashboard />
+              </ProtectedRoute>
+            }
+          />
 
-        return () => {
-            isCurrent = false;
-        };
-    }, []);
-
-    useEffect(() => {
-        if (!token) {
-            return;
-        }
-        let isCurrent = true;
-
-        apiRequest("/api/bookings")
-            .then(data => {
-                if (isCurrent) setBookings(data);
-            })
-            .catch(() => {
-                if (isCurrent) setBookings([]);
-            });
-
-        return () => {
-            isCurrent = false;
-        };
-    }, [token]);
-
-    const visibleBookings = token ? bookings : [];
-
-    async function handleAddProvider(provider) {
-        const result = await apiRequest("/api/providers", {
-            method: "POST",
-            body: JSON.stringify(provider),
-        });
-        await loadProviders();
-        return result;
-    }
-
-    async function handleUpdateProvider(providerId, updatedData) {
-        const result = await apiRequest(`/api/providers/${providerId}`, {
-            method: "PUT",
-            body: JSON.stringify(updatedData),
-        });
-        await loadProviders();
-        return result;
-    }
-
-    async function handleDeleteProvider(providerId) {
-        const result = await apiRequest(`/api/providers/${providerId}`, {
-            method: "DELETE",
-        });
-        await loadProviders();
-        return result;
-    }
-
-    async function handleCreateBooking(booking) {
-        const result = await apiRequest("/api/bookings", {
-            method: "POST",
-            body: JSON.stringify(booking),
-        });
-        await loadBookings();
-        return result;
-    }
-
-    async function handleUpdateBookingStatus(bookingId, status) {
-        const result = await apiRequest(`/api/bookings/${bookingId}/status`, {
-            method: "PUT",
-            body: JSON.stringify({ status }),
-        });
-        await loadBookings();
-        return result;
-    }
-
-    async function handleUpdateBooking(bookingId, updateData) {
-        const result = await apiRequest(`/api/bookings/${bookingId}`, {
-            method: "PUT",
-            body: JSON.stringify(updateData),
-        });
-        await loadBookings();
-        return result;
-    }
-
-    async function handleDeleteBooking(bookingId) {
-        const result = await apiRequest(`/api/bookings/${bookingId}`, {
-            method: "DELETE",
-        });
-        await loadBookings();
-        return result;
-    }
-
-    return (
-        <div>
-            <Navbar />
-            {loadError && <p className="api-error">Service data is unavailable: {loadError}. Check the backend and MongoDB configuration.</p>}
-
-            <Routes>
-                <Route
-                    path="/"
-                    element={
-                        <HomePage
-                            providers={providers}
-                            providersLoaded={providersLoaded}
-                        />
-                    }
-                />
-
-                <Route
-                    path="/services"
-                    element={
-                        <EventsPage
-                            providers={providers}
-                            providersLoaded={providersLoaded}
-                        />
-                    }
-                />
-
-                <Route
-                    path="/providers/:providerId"
-                    element={
-                        <EventDetailsPage
-                            providers={providers}
-                            providersLoaded={providersLoaded}
-                            bookings={visibleBookings}
-                            onCreateBooking={handleCreateBooking}
-                            onRefreshProviders={loadProviders}
-                        />
-                    }
-                />
-
-                {/* Customer Routes */}
-                <Route path="/customer/register" element={<CustomerRegister />} />
-                <Route path="/customer/login" element={<CustomerLogin />} />
-
-                {/* Protected Customer Bookings */}
-                <Route
-                    path="/bookings"
-                    element={
-                        <ProtectedRoute allowedRole="customer">
-                            <BookingsPage
-                                bookings={visibleBookings}
-                                onUpdateBooking={handleUpdateBooking}
-                                onUpdateBookingStatus={handleUpdateBookingStatus}
-                                onDeleteBooking={handleDeleteBooking}
-                                onRefreshBookings={loadBookings}
-                            />
-                        </ProtectedRoute>
-                    }
-                />
-
-                {/* Provider Routes */}
-                <Route path="/provider/register" element={<ProviderRegister />} />
-                <Route path="/provider/login" element={<ProviderLogin />} />
-
-                {/* Protected Provider Dashboard */}
-                <Route
-                    path="/provider/dashboard"
-                    element={
-                        <ProtectedRoute allowedRole="provider">
-                            <ProviderDashboard />
-                        </ProtectedRoute>
-                    }
-                />
-
-                {/* Provider join/management tab */}
-                <Route
-                    path="/join"
-                    element={
-                        <ProviderJoinPage
-                            providers={providers}
-                            onAddProvider={handleAddProvider}
-                            onUpdateProvider={handleUpdateProvider}
-                            onDeleteProvider={handleDeleteProvider}
-                        />
-                    }
-                />
-
-                <Route
-                    path="/about"
-                    element={<AboutPage />}
-                />
-
-                <Route
-                    path="/admin"
-                    element={<AdminPage onProvidersChanged={loadProviders} />}
-                />
-
-                <Route
-                    path="*"
-                    element={
-                        <main className="page-shell page-enter">
-                            <section className="page-heading">
-                                <p className="section-label">404</p>
-                                <h1>Page not found</h1>
-                                <p>The page you requested does not exist.</p>
-                                <Link className="details-button" style={{ marginTop: "16px" }} to="/">Back to home</Link>
-                            </section>
-                        </main>
-                    }
-                />
-            </Routes>
-
-            <Footer />
-        </div>
-    );
+          <Route path="/admin" element={<AdminPage />} />
+          <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+      </Suspense>
+    </MainLayout>
+  );
 }
-
-export default App;

@@ -1,0 +1,533 @@
+const Provider = require("../models/Provider");
+const Booking = require("../models/Booking");
+const Review = require("../models/Review");
+const Notification = require("../models/Notification");
+const { getOptionalAuthUser } = require("../middleware/auth");
+const {
+    buildDefaultAvailability,
+    findProviderForUser,
+    ensureProviderOwnership,
+    canViewProvider,
+    attachRatingsToProviders,
+    validateAvailabilityAgainstActiveBookings,
+    expandRecurringAvailability
+} = require("../services/providerService");
+const {
+    isValidObjectIdString,
+    escapeRegExp,
+    validateAvailabilitySlots,
+    validateProfileImage,
+    validateServicePrices
+} = require("../utils/validation");
+const { getNowInAppTimezone } = require("../utils/timezone");
+const { scoreProvider } = require("../utils/recommendations");
+
+async function listProviders(req, res) {
+    try {
+        const filters = {
+            verified: true,
+            verificationStatus: "approved"
+        };
+
+        const rawCategory = typeof req.query.category === "string" ? req.query.category.trim() : "";
+        const rawLocation = typeof req.query.location === "string" ? req.query.location.trim() : "";
+        const rawSearch = typeof req.query.search === "string" ? req.query.search.trim() : "";
+        const availableDate = typeof req.query.availableDate === "string" ? req.query.availableDate.trim() : "";
+
+        if (rawCategory && rawCategory.toLowerCase() !== "all") {
+            filters.category = new RegExp(`^${escapeRegExp(rawCategory)}$`, "i");
+        }
+
+        if (rawLocation) {
+            filters.location = new RegExp(escapeRegExp(rawLocation), "i");
+        }
+
+        if (rawSearch) {
+            const rx = new RegExp(escapeRegExp(rawSearch), "i");
+            filters.$or = [
+                { name: rx },
+                { category: rx },
+                { services: rx },
+                { description: rx }
+            ];
+        }
+
+        const minPrice = req.query.minPrice !== undefined && req.query.minPrice !== "" ? Number(req.query.minPrice) : null;
+        const maxPrice = req.query.maxPrice !== undefined && req.query.maxPrice !== "" ? Number(req.query.maxPrice) : null;
+        if (Number.isFinite(minPrice) || Number.isFinite(maxPrice)) {
+            filters.hourlyRate = {};
+            if (Number.isFinite(minPrice)) filters.hourlyRate.$gte = Math.max(0, minPrice);
+            if (Number.isFinite(maxPrice)) filters.hourlyRate.$lte = Math.max(0, maxPrice);
+        }
+
+        const providers = await Provider.find(filters);
+        let enriched = await attachRatingsToProviders(providers);
+
+        const nowDate = getNowInAppTimezone().date;
+        enriched = enriched.map(p => {
+            const openSlots = (p.availability || []).filter(s => s && s.isAvailable && s.date >= nowDate);
+            const rec = scoreProvider(p, {
+                preferredCategory: rawCategory && rawCategory !== "All" ? rawCategory : "",
+                preferredLocation: rawLocation,
+                availableDate
+            });
+            return {
+                ...p,
+                openSlotsCount: openSlots.length,
+                recommendationScore: rec.score,
+                recommendationReasons: rec.reasons
+            };
+        });
+
+        const minRating = req.query.minRating !== undefined && req.query.minRating !== "" ? Number(req.query.minRating) : null;
+        if (Number.isFinite(minRating) && minRating > 0) {
+            enriched = enriched.filter(p => Number(p.averageRating || 0) >= minRating);
+        }
+
+        if (availableDate) {
+            enriched = enriched.filter(p =>
+                (p.availability || []).some(s => s && s.isAvailable && s.date === availableDate)
+            );
+        }
+
+        const sort = typeof req.query.sort === "string" ? req.query.sort : "";
+        if (sort === "price_asc") {
+            enriched.sort((a, b) => (a.hourlyRate || 0) - (b.hourlyRate || 0));
+        } else if (sort === "price_desc") {
+            enriched.sort((a, b) => (b.hourlyRate || 0) - (a.hourlyRate || 0));
+        } else if (sort === "rating_desc") {
+            enriched.sort((a, b) => (b.averageRating || 0) - (a.averageRating || 0) || (b.reviewCount || 0) - (a.reviewCount || 0));
+        } else if (sort === "availability_desc") {
+            enriched.sort((a, b) => (b.openSlotsCount || 0) - (a.openSlotsCount || 0));
+        } else if (sort === "recommended") {
+            enriched.sort((a, b) => (b.recommendationScore || 0) - (a.recommendationScore || 0));
+        }
+
+        const total = enriched.length;
+        res.set("X-Total-Count", String(total));
+
+        if (req.query.paginated === "true") {
+            const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+            const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 12));
+            const startIndex = (page - 1) * limit;
+            return res.json({
+                providers: enriched.slice(startIndex, startIndex + limit),
+                pagination: {
+                    total,
+                    page,
+                    limit,
+                    totalPages: Math.max(1, Math.ceil(total / limit))
+                }
+            });
+        }
+
+        return res.json(enriched);
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to fetch providers." });
+    }
+}
+
+async function getMyProviderProfile(req, res) {
+    try {
+        const provider = await findProviderForUser(req.user.userId);
+        if (!provider) {
+            return res.status(404).json({ message: "No provider profile linked to this user." });
+        }
+
+        const [providerWithRating] = await attachRatingsToProviders([provider]);
+        return res.json(providerWithRating);
+    } catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+}
+
+async function updateMyProviderProfile(req, res) {
+    try {
+        const provider = await findProviderForUser(req.user.userId);
+        if (!provider) {
+            return res.status(404).json({ message: "No provider profile linked to this user." });
+        }
+
+        const allowedFields = [
+            "name", "category", "description", "location", "phone", "email",
+            "hourlyRate", "services"
+        ];
+        allowedFields.forEach(field => {
+            if (req.body[field] !== undefined) {
+                provider[field] = req.body[field];
+            }
+        });
+
+        if (req.body.profileImage !== undefined) {
+            const imgCheck = validateProfileImage(req.body.profileImage);
+            if (!imgCheck.valid) {
+                return res.status(400).json({ message: imgCheck.message });
+            }
+            provider.profileImage = imgCheck.value;
+        }
+
+        if (req.body.servicePrices !== undefined) {
+            const pricesCheck = validateServicePrices(req.body.servicePrices);
+            if (!pricesCheck.valid) {
+                return res.status(400).json({ message: pricesCheck.message });
+            }
+            provider.servicePrices = pricesCheck.value;
+        }
+
+        if (req.body.availability !== undefined) {
+            const slotError = validateAvailabilitySlots(req.body.availability);
+            if (slotError) {
+                return res.status(400).json({ message: slotError });
+            }
+            const conflictMsg = await validateAvailabilityAgainstActiveBookings(provider._id, req.body.availability);
+            if (conflictMsg) {
+                return res.status(409).json({ message: conflictMsg });
+            }
+            provider.availability = req.body.availability;
+        }
+
+        const updated = await provider.save();
+        const [updatedWithRating] = await attachRatingsToProviders([updated]);
+        return res.json({
+            message: "Provider Profile Updated Successfully",
+            provider: updatedWithRating
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to update profile." });
+    }
+}
+
+async function saveRecurringAvailability(req, res) {
+    try {
+        const provider = await findProviderForUser(req.user.userId);
+        if (!provider) {
+            return res.status(404).json({ message: "No provider profile linked to this user." });
+        }
+
+        const { rules, weeksAhead = 4 } = req.body;
+        if (!Array.isArray(rules) || rules.length === 0) {
+            return res.status(400).json({ message: "Select at least one weekly availability rule." });
+        }
+
+        for (const rule of rules) {
+            const dow = Number(rule?.dayOfWeek);
+            if (!Number.isInteger(dow) || dow < 0 || dow > 6) {
+                return res.status(400).json({ message: "Each rule must specify a weekday (0–6)." });
+            }
+            if (!rule.startTime || !rule.endTime || rule.startTime >= rule.endTime) {
+                return res.status(400).json({ message: "Each recurring slot must have a valid time range." });
+            }
+        }
+
+        provider.recurringAvailability = rules.map(r => ({
+            dayOfWeek: Number(r.dayOfWeek),
+            startTime: r.startTime,
+            endTime: r.endTime,
+            isActive: r.isActive !== false
+        }));
+
+        provider.availability = expandRecurringAvailability(
+            provider.recurringAvailability,
+            provider.availability,
+            weeksAhead
+        );
+
+        await provider.save();
+        return res.json({
+            message: "Recurring weekly schedule applied.",
+            availability: provider.availability,
+            recurringAvailability: provider.recurringAvailability
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to save recurring availability." });
+    }
+}
+
+async function getMyProviderAnalytics(req, res) {
+    try {
+        const provider = await findProviderForUser(req.user.userId);
+        if (!provider) {
+            return res.status(404).json({ message: "No provider profile linked to this user." });
+        }
+
+        const [bookings, reviews] = await Promise.all([
+            Booking.find({ provider: provider._id }).select("date status estimatedCost startTime endTime createdAt"),
+            Review.find({ provider: provider._id, isHidden: { $ne: true } }).select("rating createdAt")
+        ]);
+
+        const byStatus = { pending: 0, confirmed: 0, completed: 0, cancelled: 0, rejected: 0 };
+        const monthMap = new Map();
+        let estimatedEarnings = 0;
+
+        for (const b of bookings) {
+            byStatus[b.status] = (byStatus[b.status] || 0) + 1;
+            const monthKey = typeof b.date === "string" && b.date.length >= 7
+                ? b.date.slice(0, 7)
+                : new Date(b.createdAt).toISOString().slice(0, 7);
+            const currentMonth = monthMap.get(monthKey) || { month: monthKey, bookings: 0, completed: 0, estimatedEarnings: 0 };
+            currentMonth.bookings += 1;
+            if (b.status === "completed") {
+                const amt = Number(b.estimatedCost) || Number(provider.hourlyRate) || 0;
+                estimatedEarnings += amt;
+                currentMonth.completed += 1;
+                currentMonth.estimatedEarnings += amt;
+            }
+            monthMap.set(monthKey, currentMonth);
+        }
+
+        const monthlyStats = Array.from(monthMap.values())
+            .sort((a, b) => a.month.localeCompare(b.month))
+            .slice(-6);
+
+        const totalReviews = reviews.length;
+        const averageRating = totalReviews > 0
+            ? Math.round((reviews.reduce((acc, r) => acc + r.rating, 0) / totalReviews) * 100) / 100
+            : 0;
+
+        return res.json({
+            totalBookings: bookings.length,
+            byStatus,
+            completionRate: bookings.length > 0 ? Math.round((byStatus.completed / bookings.length) * 100) : 0,
+            estimatedEarnings,
+            earningsDisclaimer: "Estimated from completed bookings using listed service rates; does not reflect actual settled payments.",
+            averageRating,
+            totalReviews,
+            monthlyStats
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to load analytics." });
+    }
+}
+
+async function getProviderById(req, res) {
+    try {
+        if (!isValidObjectIdString(req.params.id)) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        const provider = await Provider.findById(req.params.id);
+
+        if (!canViewProvider(req, provider, getOptionalAuthUser)) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+
+        const [providerWithRating] = await attachRatingsToProviders([provider]);
+        return res.json(providerWithRating);
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to fetch provider." });
+    }
+}
+
+async function createProvider(req, res) {
+    try {
+        const { name, category, location } = req.body;
+        if (typeof name !== "string" || typeof category !== "string" || typeof location !== "string" || !name.trim() || !category.trim() || !location.trim()) {
+            return res.status(400).json({ message: "Name, category, and location are required." });
+        }
+
+        let availability;
+        if (Array.isArray(req.body.availability) && req.body.availability.length > 0) {
+            const slotError = validateAvailabilitySlots(req.body.availability);
+            if (slotError) {
+                return res.status(400).json({ message: slotError });
+            }
+            availability = req.body.availability;
+        } else {
+            availability = buildDefaultAvailability();
+        }
+
+        const authUser = getOptionalAuthUser(req);
+        const services = Array.isArray(req.body.services)
+            ? req.body.services.map(s => String(s).trim()).filter(Boolean)
+            : (typeof req.body.services === "string"
+                ? req.body.services.split(",").map(s => s.trim()).filter(Boolean)
+                : [category.trim()]);
+
+        const provider = await Provider.create({
+            name: name.trim(),
+            category: category.trim(),
+            description: typeof req.body.description === "string" ? req.body.description : "",
+            location: location.trim(),
+            phone: typeof req.body.phone === "string" ? req.body.phone : "",
+            email: typeof req.body.email === "string" ? req.body.email : "",
+            hourlyRate: Math.max(0, Number(req.body.hourlyRate) || 0),
+            services,
+            availability,
+            userId: authUser?.role === "provider" ? authUser.userId : null,
+            verified: false,
+            verificationStatus: "pending"
+        });
+
+        return res.status(201).json({
+            message: "Provider profile created successfully. Pending admin approval.",
+            provider
+        });
+    } catch (error) {
+        return res.status(400).json({ message: error.message || "Failed to create provider profile." });
+    }
+}
+
+async function updateProvider(req, res) {
+    try {
+        if (!isValidObjectIdString(req.params.id)) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        const provider = await Provider.findById(req.params.id);
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+
+        const ownsProvider = await ensureProviderOwnership(provider, req.user.userId);
+        if (!ownsProvider) {
+            return res.status(403).json({ message: "Forbidden. You can only update your own provider profile." });
+        }
+
+        const allowedFields = [
+            "name", "category", "description", "location", "phone", "email",
+            "hourlyRate", "services"
+        ];
+        const updates = Object.fromEntries(
+            allowedFields
+                .filter(field => req.body[field] !== undefined)
+                .map(field => [field, req.body[field]])
+        );
+
+        if (req.body.profileImage !== undefined) {
+            const imgCheck = validateProfileImage(req.body.profileImage);
+            if (!imgCheck.valid) {
+                return res.status(400).json({ message: imgCheck.message });
+            }
+            updates.profileImage = imgCheck.value;
+        }
+
+        if (req.body.servicePrices !== undefined) {
+            const pricesCheck = validateServicePrices(req.body.servicePrices);
+            if (!pricesCheck.valid) {
+                return res.status(400).json({ message: pricesCheck.message });
+            }
+            updates.servicePrices = pricesCheck.value;
+        }
+
+        if (req.body.availability !== undefined) {
+            const slotError = validateAvailabilitySlots(req.body.availability);
+            if (slotError) {
+                return res.status(400).json({ message: slotError });
+            }
+            const conflictMsg = await validateAvailabilityAgainstActiveBookings(provider._id, req.body.availability);
+            if (conflictMsg) {
+                return res.status(409).json({ message: conflictMsg });
+            }
+            updates.availability = req.body.availability;
+        }
+
+        const updated = await Provider.findByIdAndUpdate(
+            req.params.id,
+            updates,
+            { returnDocument: "after", runValidators: true }
+        );
+
+        return res.json({
+            message: "Provider Profile Updated Successfully",
+            provider: updated
+        });
+    } catch (error) {
+        return res.status(400).json({ message: error.message || "Failed to update provider profile." });
+    }
+}
+
+async function deleteProvider(req, res) {
+    try {
+        if (!isValidObjectIdString(req.params.id)) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        const provider = await Provider.findById(req.params.id);
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+
+        const ownsProvider = await ensureProviderOwnership(provider, req.user.userId);
+        if (!ownsProvider) {
+            return res.status(403).json({ message: "Forbidden. You can only delete your own provider profile." });
+        }
+
+        await Provider.findByIdAndDelete(req.params.id);
+        await Booking.deleteMany({ provider: req.params.id });
+        await Review.deleteMany({ provider: req.params.id });
+        await Notification.deleteMany({ providerId: req.params.id });
+
+        return res.json({
+            message: "Provider Deleted Successfully",
+            id: req.params.id
+        });
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to delete provider." });
+    }
+}
+
+async function getProviderAvailability(req, res) {
+    try {
+        if (!isValidObjectIdString(req.params.id)) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        const provider = await Provider.findById(req.params.id, "availability verified verificationStatus userId");
+        if (!canViewProvider(req, provider, getOptionalAuthUser)) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        return res.json(provider.availability);
+    } catch (error) {
+        return res.status(500).json({ message: error.message || "Failed to fetch availability." });
+    }
+}
+
+async function updateProviderAvailability(req, res) {
+    try {
+        if (!isValidObjectIdString(req.params.id)) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+        const slotError = validateAvailabilitySlots(req.body.availability);
+        if (slotError) {
+            return res.status(400).json({ message: slotError });
+        }
+
+        const provider = await Provider.findById(req.params.id);
+        if (!provider) {
+            return res.status(404).json({ message: "Provider Not Found" });
+        }
+
+        const ownsProvider = await ensureProviderOwnership(provider, req.user.userId);
+        if (!ownsProvider) {
+            return res.status(403).json({ message: "Forbidden. You can only update your own availability." });
+        }
+
+        const conflictMsg = await validateAvailabilityAgainstActiveBookings(provider._id, req.body.availability);
+        if (conflictMsg) {
+            return res.status(409).json({ message: conflictMsg });
+        }
+
+        const updated = await Provider.findByIdAndUpdate(
+            req.params.id,
+            { availability: req.body.availability },
+            { returnDocument: "after", runValidators: true }
+        );
+
+        return res.json({
+            message: "Availability Updated Successfully",
+            availability: updated.availability
+        });
+    } catch (error) {
+        return res.status(400).json({ message: error.message || "Failed to update availability." });
+    }
+}
+
+module.exports = {
+    listProviders,
+    getMyProviderProfile,
+    updateMyProviderProfile,
+    saveRecurringAvailability,
+    getMyProviderAnalytics,
+    getProviderById,
+    createProvider,
+    updateProvider,
+    deleteProvider,
+    getProviderAvailability,
+    updateProviderAvailability
+};

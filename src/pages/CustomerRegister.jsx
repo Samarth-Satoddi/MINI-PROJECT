@@ -1,113 +1,166 @@
 import { useState } from "react";
-import { Link, useNavigate, useLocation } from "react-router";
-import { useAuth } from "../context/AuthContext";
-
+import { Link, useNavigate } from "react-router";
 import { API_URL } from "../config/api";
+import { useAuth } from "../context/AuthContext";
+import { useDocumentTitle } from "../hooks/useDocumentTitle";
 
-function CustomerRegister() {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-
+export default function CustomerRegister() {
+  useDocumentTitle("Customer Registration");
   const { login } = useAuth();
   const navigate = useNavigate();
-  const location = useLocation();
 
-  const from = location.state?.from || "/services";
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [city, setCity] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
-    setLoading(true);
 
+    if (!name.trim() || !email.trim() || !password) {
+      setError("Name, email, and password are required.");
+      return;
+    }
+    if (password.length < 6) {
+      setError("Password must be at least 6 characters long.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError("Passwords do not match.");
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const response = await fetch(`${API_URL}/api/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name,
-          email,
+          name: name.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          city: city.trim(),
           password,
-          role: "customer",
-        }),
+          role: "customer"
+        })
       });
-
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.message || "Registration failed.");
+        setError(data.message || "Registration failed.");
+        return;
       }
 
-      login(data);
-      navigate(from, { replace: true });
-    } catch (err) {
-      setError(err.message);
+      login(data.token, data.user, null);
+      navigate("/services", { replace: true });
+    } catch {
+      setError("Could not connect to server. Please try again.");
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   }
 
   return (
-    <main className="page-shell page-enter">
-      <section className="page-heading">
-        <p className="section-label">Customer Portal</p>
+    <div className="auth-page page-enter">
+      <div className="auth-card">
         <h1>Create Customer Account</h1>
-        <p>Sign up to book verified local services, track your requests, and share reviews.</p>
-      </section>
+        <p className="auth-subtitle">Book verified professionals with instant slot confirmation.</p>
 
-      <section className="provider-form-section auth-form-section">
-        <form className={`provider-form${error ? " form-has-error" : ""}`} onSubmit={handleSubmit}>
-          {error && <p className="form-error" key={error}>{error}</p>}
+        {error && <p className="form-error" role="alert">{error}</p>}
 
-          <div className="form-group full-width">
-            <label htmlFor="customer-name">Full Name</label>
+        <form onSubmit={handleSubmit} className="auth-form">
+          <div className="form-group">
+            <label htmlFor="cust-reg-name">Full Name</label>
             <input
-              id="customer-name"
+              id="cust-reg-name"
               type="text"
-              required
               value={name}
-              onChange={e => setName(e.target.value)}
-              placeholder="e.g. Rahul Sharma"
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Aarav Kumar"
+              required
+              disabled={submitting}
             />
           </div>
 
-          <div className="form-group full-width">
-            <label htmlFor="customer-email">Email Address</label>
+          <div className="form-group">
+            <label htmlFor="cust-reg-email">Email Address</label>
             <input
-              id="customer-email"
+              id="cust-reg-email"
               type="email"
-              required
               value={email}
-              onChange={e => setEmail(e.target.value)}
-              placeholder="rahul@example.com"
-            />
-          </div>
-
-          <div className="form-group full-width">
-            <label htmlFor="customer-password">Password (min. 6 characters)</label>
-            <input
-              id="customer-password"
-              type="password"
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
               required
-              minLength={6}
-              value={password}
-              onChange={e => setPassword(e.target.value)}
-              placeholder="••••••••"
+              disabled={submitting}
             />
           </div>
 
-          <button className="submit-button" type="submit" disabled={loading}>
-            {loading ? "Creating Account..." : "Register as Customer"}
-          </button>
+          <div className="two-col-inline">
+            <div className="form-group">
+              <label htmlFor="cust-reg-phone">Phone (Optional)</label>
+              <input
+                id="cust-reg-phone"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="9876543210"
+                disabled={submitting}
+              />
+            </div>
 
-          <p className="auth-switch-text">
-            Already have an account? <Link to="/customer/login">Customer Login</Link>
-          </p>
+            <div className="form-group">
+              <label htmlFor="cust-reg-city">City (Optional)</label>
+              <input
+                id="cust-reg-city"
+                type="text"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+                placeholder="Bangalore"
+                disabled={submitting}
+              />
+            </div>
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="cust-reg-pw">Password (min 6 characters)</label>
+            <input
+              id="cust-reg-pw"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Minimum 6 characters"
+              required
+              disabled={submitting}
+            />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="cust-reg-confirm">Confirm Password</label>
+            <input
+              id="cust-reg-confirm"
+              type="password"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter password"
+              required
+              disabled={submitting}
+            />
+          </div>
+
+          <button type="submit" className="submit-button" disabled={submitting}>
+            {submitting ? "Creating Account..." : "Register Account"}
+          </button>
         </form>
-      </section>
-    </main>
+
+        <div className="auth-footer">
+          <p>Already registered? <Link to="/customer/login">Customer Sign In</Link></p>
+          <p>Offering services? <Link to="/provider/register">Register as Service Provider</Link></p>
+        </div>
+      </div>
+    </div>
   );
 }
-
-export default CustomerRegister;
