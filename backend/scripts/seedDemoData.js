@@ -21,7 +21,10 @@ const TEST_PROVIDER_COUNT = 25;
 const REGULAR_DEMO_PROVIDER_COUNT = 375;
 const DEMO_CUSTOMER_COUNT = 60;
 const BATCH_SIZE = 500;
-const CSV_PATH = path.join(__dirname, "..", "seed-output", "test-provider-logins.csv");
+const csvOutArg = process.argv.find(a => a.startsWith("--csv-out="));
+const CSV_PATH = csvOutArg
+    ? path.resolve(csvOutArg.slice("--csv-out=".length))
+    : path.join(__dirname, "..", "seed-output", "test-provider-logins.csv");
 
 function isLocalUri(uri) {
     return /^mongodb:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/i.test(uri || "");

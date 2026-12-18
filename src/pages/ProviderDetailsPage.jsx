@@ -339,6 +339,58 @@ export default function ProviderDetailsPage() {
               </div>
             </div>
 
+            <div className="ai-summary-box" aria-label="What customers say">
+              <div className="ai-summary-header">
+                <h3>What customers say</h3>
+                {provider.aiSummary?.summary && Number(provider.aiSummary.reviewCount) >= 3 && (
+                  <span className="ai-summary-badge">
+                    AI-generated summary of {provider.aiSummary.reviewCount} reviews
+                  </span>
+                )}
+              </div>
+
+              {provider.aiSummary?.summary && Number(provider.aiSummary.reviewCount) >= 3 ? (
+                <>
+                  <p className="ai-summary-text">{provider.aiSummary.summary}</p>
+                  {(provider.aiSummary.pros?.length > 0 || provider.aiSummary.cons?.length > 0) && (
+                    <div className="ai-summary-lists">
+                      {provider.aiSummary.pros?.length > 0 && (
+                        <div>
+                          <h4>Pros</h4>
+                          <ul>
+                            {provider.aiSummary.pros.slice(0, 3).map((pro, idx) => (
+                              <li key={idx}>{pro}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {provider.aiSummary.cons?.length > 0 && (
+                        <div>
+                          <h4>Cons</h4>
+                          <ul>
+                            {provider.aiSummary.cons.slice(0, 3).map((con, idx) => (
+                              <li key={idx}>{con}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {provider.aiSummary.verdict && (
+                    <p className="ai-summary-verdict">
+                      <strong>Verdict:</strong> {provider.aiSummary.verdict}
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="ai-summary-empty">
+                  {totalRevCount < 3
+                    ? "Not enough reviews for an AI summary yet."
+                    : "AI summary is being prepared from verified customer reviews."}
+                </p>
+              )}
+            </div>
+
             {reviews.length === 0 ? (
               <p className="empty-state">No reviews yet. Complete a booking to leave the first verified review.</p>
             ) : (

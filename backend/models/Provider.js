@@ -20,6 +20,15 @@ const servicePriceSchema = new mongoose.Schema({
     price: { type: Number, required: true, min: 0 }
 }, { _id: false });
 
+const aiSummarySchema = new mongoose.Schema({
+    summary: { type: String, default: "" },
+    pros: { type: [String], default: [] },
+    cons: { type: [String], default: [] },
+    verdict: { type: String, default: "" },
+    reviewCount: { type: Number, default: 0 },
+    generatedAt: { type: Date, default: null }
+}, { _id: false });
+
 const providerSchema = new mongoose.Schema({
     name: { type: String, required: true, trim: true },
     category: { type: String, required: true, trim: true },
@@ -53,7 +62,8 @@ const providerSchema = new mongoose.Schema({
             startTime: { type: String, required: true },
             endTime: { type: String, required: true }
         }
-    ]
+    ],
+    aiSummary: { type: aiSummarySchema, default: null }
 }, { timestamps: true });
 
 providerSchema.index({ verified: 1, verificationStatus: 1, category: 1, location: 1 });

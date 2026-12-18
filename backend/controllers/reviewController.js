@@ -7,6 +7,7 @@ const { findProviderForUser } = require("../services/providerService");
 const { notifyProviderNewReview } = require("../services/notificationService");
 const { cacheGet, cacheSet, invalidateProviderCaches, setPublicCacheHeaders } = require("../utils/cache");
 const { runInBackground } = require("../utils/background");
+const { generateReviewSummaryForProvider } = require("../services/aiService");
 
 async function listProviderReviews(req, res) {
     try {
@@ -114,6 +115,7 @@ async function createProviderReview(req, res) {
         if (providerFull) {
             await runInBackground(() => notifyProviderNewReview({ provider: providerFull, review, bookingId: booking._id }));
         }
+        await runInBackground(() => generateReviewSummaryForProvider(provider._id));
 
         return res.status(201).json({
             message: "Review Added Successfully",

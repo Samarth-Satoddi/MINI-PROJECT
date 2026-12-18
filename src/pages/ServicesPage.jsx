@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router";
 import ProviderCard from "../components/ProviderCard";
 import { CardGridSkeleton } from "../components/LoadingSkeletons";
 import { FeedbackToast } from "../components/FeedbackToast";
+import AskAiFinder from "../components/AskAiFinder";
 import { MapPinIcon, SearchIcon } from "../components/Icons";
 import { SERVICE_CATEGORIES } from "../config/categories";
 import { API_URL } from "../config/api";
@@ -175,6 +176,11 @@ export default function ServicesPage() {
           <MapPinIcon size={16} /> {showMap ? "Hide Map" : "City Map"}
         </button>
       </div>
+
+      <AskAiFinder
+        favouriteIds={isAuthenticated ? favouriteIds : []}
+        onToggleFavourite={handleToggleFavourite}
+      />
 
       {showMap && (
         <section className="osm-map-panel" aria-label="OpenStreetMap area discovery">

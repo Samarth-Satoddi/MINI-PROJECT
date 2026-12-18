@@ -4,6 +4,7 @@ import Hero from "../components/Hero";
 import ProviderSection from "../components/ProviderSection";
 import { CardGridSkeleton } from "../components/LoadingSkeletons";
 import { FeedbackToast } from "../components/FeedbackToast";
+import AskAiFinder from "../components/AskAiFinder";
 import { SERVICE_CATEGORIES } from "../config/categories";
 import { API_URL } from "../config/api";
 import { cachedFetchJson } from "../services/apiClient";
@@ -77,6 +78,11 @@ export default function HomePage() {
         {toast.message && (
           <FeedbackToast message={toast.message} type={toast.type} onDone={() => setToast({ message: "", type: "success" })} />
         )}
+
+        <AskAiFinder
+          favouriteIds={isAuthenticated ? favouriteIds : []}
+          onToggleFavourite={handleToggleFavourite}
+        />
 
         <section className="category-strip-section" aria-label="Browse by category">
           <div className="section-header-inline">
