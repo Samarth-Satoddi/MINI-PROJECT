@@ -1,4 +1,4 @@
-const { findProvidersWithAi } = require("../services/aiService");
+const { findProvidersWithAi, chatWithProviderAssistant } = require("../services/aiService");
 
 async function findProviders(req, res) {
     try {
@@ -20,6 +20,33 @@ async function findProviders(req, res) {
     }
 }
 
+async function providerChat(req, res) {
+    try {
+        const { providerId, message, history } = req.body || {};
+        if (typeof providerId !== "string" || !providerId.trim()) {
+            return res.status(400).json({ message: "A valid provider ID is required." });
+        }
+        if (typeof message !== "string" || !message.trim()) {
+            return res.status(400).json({ message: "Please enter a message." });
+        }
+        if (message.trim().length > 400) {
+            return res.status(400).json({ message: "Your message must be 400 characters or fewer." });
+        }
+
+        const result = await chatWithProviderAssistant({
+            providerId: providerId.trim(),
+            message: message.trim(),
+            history
+        });
+        return res.json(result);
+    } catch (error) {
+        return res.status(error.statusCode || 500).json({
+            message: error.message || "Unable to respond right now."
+        });
+    }
+}
+
 module.exports = {
-    findProviders
+    findProviders,
+    providerChat
 };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router";
 import ProviderForm from "../components/ProviderForm";
+import ProviderChatbot from "../components/ProviderChatbot";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { FeedbackToast } from "../components/FeedbackToast";
 import { StarRatingDisplay, StarRatingInput } from "../components/StarRating";
@@ -510,6 +511,8 @@ export default function ProviderDetailsPage() {
         }}
         loading={reportSubmitting}
       />
+
+      <ProviderChatbot provider={provider} />
     </div>
   );
 }

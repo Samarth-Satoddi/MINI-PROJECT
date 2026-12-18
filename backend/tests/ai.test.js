@@ -274,7 +274,64 @@ async function run() {
         assert.strictEqual(longRes.status, 400);
         console.log("✓ AI-6: Messages over 300 characters rejected with 400");
 
-        console.log("\nALL_AI_TESTS_PASSED=6/6");
+        // TEST 7: Provider chat - unapproved provider returns 404
+        const chatUnapprovedRes = await fetch(`${base}/api/ai/provider-chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ providerId: unapprovedProv._id.toString(), message: "What are your rates?" })
+        });
+        assert.strictEqual(chatUnapprovedRes.status, 404);
+        console.log("✓ AI-7: Provider chat blocks unapproved providers (404)");
+
+        // TEST 8: Provider chat - grounded Gemini reply + no PII leaked
+        let capturedChatInput = "";
+        setAiClientForTests({
+            interactions: {
+                create: async (params) => {
+                    capturedChatInput = JSON.stringify(params);
+                    return {
+                        usage: { total_input_tokens: 90, total_output_tokens: 30 },
+                        output_text: "Manjunath offers Home Wiring starting at ₹400/hr in Koramangala."
+                    };
+                }
+            }
+        });
+        const chatRes = await fetch(`${base}/api/ai/provider-chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ providerId: approvedProv._id.toString(), message: "What is your hourly rate?" })
+        });
+        assert.strictEqual(chatRes.status, 200);
+        const chatJson = await chatRes.json();
+        assert.strictEqual(chatJson.usedAi, true);
+        assert.ok(chatJson.reply.includes("400"));
+        assert.ok(!capturedChatInput.includes("secret-provider@example.test"), "Provider email must NOT be sent to AI");
+        assert.ok(!capturedChatInput.includes("9999900001"), "Provider phone must NOT be sent to AI");
+        assert.ok(capturedChatInput.includes("<untrusted_chat>"), "Chat must be wrapped as untrusted");
+        console.log("✓ AI-8: Provider chat uses grounded data, wraps untrusted chat, and strips PII");
+
+        // TEST 9: Provider chat fallback when GEMINI_API_KEY unset + >400 char rejected
+        resetAiClientForTests();
+        delete process.env.GEMINI_API_KEY;
+        const chatFbRes = await fetch(`${base}/api/ai/provider-chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ providerId: approvedProv._id.toString(), message: "What are your rates?" })
+        });
+        assert.strictEqual(chatFbRes.status, 200);
+        const chatFbJson = await chatFbRes.json();
+        assert.strictEqual(chatFbJson.fallbackUsed, true);
+        assert.ok(chatFbJson.reply.includes("400"));
+
+        const chatLongRes = await fetch(`${base}/api/ai/provider-chat`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ providerId: approvedProv._id.toString(), message: "x".repeat(401) })
+        });
+        assert.strictEqual(chatLongRes.status, 400);
+        console.log("✓ AI-9: Provider chat fallback works without API key & rejects >400 chars");
+
+        console.log("\nALL_AI_TESTS_PASSED=9/9");
     } finally {
         resetAiClientForTests();
         if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
