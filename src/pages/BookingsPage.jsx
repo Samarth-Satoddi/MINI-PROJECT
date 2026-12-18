@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router";
 import { useAuth } from "../context/AuthContext";
+import { FeedbackToast } from "../components/FeedbackToast";
 
 function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDeleteBooking, onRefreshBookings }) {
     const { isCustomer } = useAuth();
@@ -84,6 +85,7 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
     }
 
     async function deleteBooking(bookingId) {
+        if (!window.confirm("Are you sure you want to remove this booking?")) return;
         setError("");
         setMessage("");
         setCancellingId(bookingId);
@@ -105,21 +107,22 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
     }
 
     return (
-        <main className="page-shell">
+        <main className="page-shell page-enter">
             <section className="page-heading">
                 <p className="section-label">Customer Portal</p>
                 <h1>My Service Bookings</h1>
                 <p>Track your scheduled services, update your appointment times or notes, cancel upcoming appointments, or leave reviews for completed services.</p>
             </section>
 
-            {error && <p className="form-error banner-message">{error}</p>}
-            {message && <p className="form-success banner-message">{message}</p>}
+            {error && <p className="form-error banner-message" key={error}>{error}</p>}
+            {message && <p className="form-success banner-message" key={message}>{message}</p>}
+            <FeedbackToast message={message} />
 
             <section className="providers-section booking-list">
                 {bookings.length === 0 ? (
-                    <div className="empty-message-container" style={{ textAlign: "center", padding: "40px 20px" }}>
+                    <div className="empty-message-container">
                         <p className="empty-message">You do not have any active or past bookings.</p>
-                        <Link to="/services" className="submit-button" style={{ display: "inline-block", marginTop: "14px", textDecoration: "none" }}>
+                        <Link to="/services" className="submit-button">
                             Browse Services & Book
                         </Link>
                     </div>
@@ -128,13 +131,13 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
                     const isEditing = editingBookingId === booking._id;
 
                     return (
-                        <article className="booking-item" key={booking._id} style={{ display: "block" }}>
+                        <article className="booking-item" key={booking._id}>
                             <div>
-                                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                                    <p className={`provider-category status-tag status-${booking.status}`}>
+                                <div className="booking-card-top">
+                                    <p key={booking.status} className={`provider-category status-tag status-${booking.status}`}>
                                         {booking.status.toUpperCase()}
                                     </p>
-                                    <span style={{ fontSize: "13px", color: "var(--text-muted)" }}>
+                                    <span className="booking-card-date">
                                         Booked on: {new Date(booking.createdAt).toLocaleDateString()}
                                     </span>
                                 </div>
@@ -148,18 +151,12 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
 
                             {/* INLINE UPDATE BOOKING FORM */}
                             {isEditing && (
-                                <div className="inline-update-box" style={{
-                                    marginTop: "16px",
-                                    padding: "16px",
-                                    background: "var(--surface-soft)",
-                                    border: "1px solid var(--border)",
-                                    borderRadius: "6px"
-                                }}>
-                                    <h3 style={{ margin: "0 0 12px", fontSize: "16px", color: "var(--primary-dark)" }}>
+                                <div className="inline-update-box">
+                                    <h3 className="inline-update-title">
                                         ✏️ Update Booking Details
                                     </h3>
-                                    <form onSubmit={handleSaveEdit}>
-                                        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "12px", marginBottom: "12px" }}>
+                                    <form className={error ? "form-has-error" : undefined} onSubmit={handleSaveEdit}>
+                                        <div className="inline-update-grid">
                                             <div className="form-group">
                                                 <label htmlFor={`edit-date-${booking._id}`}>Date</label>
                                                 <input
@@ -192,7 +189,7 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
                                             </div>
                                         </div>
 
-                                        <div className="form-group" style={{ marginBottom: "12px" }}>
+                                        <div className="form-group inline-update-field">
                                             <label htmlFor={`edit-name-${booking._id}`}>Customer Name</label>
                                             <input
                                                 id={`edit-name-${booking._id}`}
@@ -203,7 +200,7 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
                                             />
                                         </div>
 
-                                        <div className="form-group" style={{ marginBottom: "16px" }}>
+                                        <div className="form-group inline-update-field">
                                             <label htmlFor={`edit-notes-${booking._id}`}>Instructions / Notes</label>
                                             <textarea
                                                 id={`edit-notes-${booking._id}`}
@@ -214,7 +211,7 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
                                             />
                                         </div>
 
-                                        <div style={{ display: "flex", gap: "10px" }}>
+                                        <div className="provider-form-actions">
                                             <button className="submit-button" type="submit" disabled={isSaving}>
                                                 {isSaving ? "Saving..." : "💾 Save & Update Booking"}
                                             </button>
@@ -227,7 +224,7 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
                             )}
 
                             {/* CARD ACTION BUTTONS */}
-                            <div className="booking-actions" style={{ marginTop: "16px", display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+                            <div className="booking-actions">
                                 {(booking.status === "pending" || booking.status === "confirmed") && !isEditing && (
                                     <>
                                         <button
@@ -250,8 +247,7 @@ function BookingsPage({ bookings, onUpdateBooking, onUpdateBookingStatus, onDele
 
                                 {booking.status === "cancelled" && (
                                     <button
-                                        className="secondary-button"
-                                        style={{ color: "#ef4444", borderColor: "#ef4444" }}
+                                        className="secondary-button danger-outline-button"
                                         type="button"
                                         disabled={cancellingId === booking._id}
                                         onClick={() => deleteBooking(booking._id)}

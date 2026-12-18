@@ -2,6 +2,12 @@ const dns = require("dns");
 const path = require("path");
 const mongoose = require("mongoose");
 const dotenv = require("dotenv");
+
+const testDbUri = process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:27017/localservices_test";
+if (!process.env.ALLOW_ATLAS_TESTS && process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
+  throw new Error("Refusing to run testFullSuite against an Atlas mongodb+srv URI. Use TEST_MONGODB_URI or local MongoDB.");
+}
+process.env.MONGODB_URI = testDbUri;
 dotenv.config({ path: path.join(__dirname, ".env") });
 if (process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
   dns.setServers(["8.8.8.8"]);
@@ -59,9 +65,9 @@ async function runTests() {
   console.log(`Bookings count BEFORE: ${bookingsCountBefore}`);
   console.log(`Reviews count BEFORE: ${reviewsCountBefore}`);
 
-  // Clean up any test users and bookings from previous runs
-  await User.deleteMany({ email: { $in: ["testcustomer@example.com", "testprovider@example.com", "othercust@example.com"] } });
-  await Provider.deleteMany({ email: "testprovider@example.com" });
+  // Clean up any test users, providers, and bookings from previous runs
+  await User.deleteMany({ email: { $in: ["testcustomer@example.com", "testprovider@example.com", "othercust@example.com", "regprov@example.com"] } });
+  await Provider.deleteMany({ email: { $in: ["testprovider@example.com", "regprov@example.com"] } });
   await Booking.deleteMany({ customerEmail: { $in: ["testcustomer@example.com", "othercust@example.com"] } });
 
   // 2. Customer Registration
@@ -463,6 +469,159 @@ async function runTests() {
     console.error("✗ Admin Approval failed:", approveData);
   }
 
+  // 11b. Regression Tests: Double Booking, Overlap, IDOR, Status Transitions, Past Dates, NoSQL Injection, Regex Safety
+  const futureDate1 = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+  const futureDate2 = new Date(Date.now() + 11 * 86400000).toISOString().slice(0, 10);
+  const regProvRes = await fetch(`${API_BASE}/api/auth/register`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: "Concurrency Regression Provider",
+      email: "regprov@example.com",
+      password: "Password123!",
+      role: "provider",
+      providerDetails: {
+        category: "Plumber",
+        location: "Bangalore",
+        hourlyRate: 400,
+        availability: [
+          { date: "2020-01-01", startTime: "09:00", endTime: "11:00", isAvailable: true },
+          { date: futureDate1, startTime: "09:00", endTime: "11:00", isAvailable: true },
+          { date: futureDate1, startTime: "10:00", endTime: "12:00", isAvailable: true },
+          { date: futureDate2, startTime: "09:00", endTime: "11:00", isAvailable: true },
+          { date: futureDate2, startTime: "14:00", endTime: "16:00", isAvailable: true }
+        ]
+      }
+    })
+  });
+  const regProvData = await regProvRes.json();
+  const regProvId = regProvData.provider._id;
+  const regProvToken = regProvData.token;
+  await fetch(`${API_BASE}/api/admin/providers/${regProvId}/verification`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", "x-admin-key": adminKey },
+    body: JSON.stringify({ status: "approved" })
+  });
+
+  // 11b-1. Past date booking rejected
+  const pastRes = await fetch(`${API_BASE}/api/bookings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
+    body: JSON.stringify({ providerId: regProvId, date: "2020-01-01", startTime: "09:00", endTime: "11:00" })
+  });
+  results.pastDateRejected = pastRes.status === 400 ? "PASS" : "FAIL";
+
+  // 11b-2. Concurrent overlapping slots (09:00-11:00 vs 10:00-12:00) only allows one booking
+  const [ov1, ov2] = await Promise.all([
+    fetch(`${API_BASE}/api/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
+      body: JSON.stringify({ providerId: regProvId, date: futureDate1, startTime: "09:00", endTime: "11:00" })
+    }),
+    fetch(`${API_BASE}/api/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cust2Token}` },
+      body: JSON.stringify({ providerId: regProvId, date: futureDate1, startTime: "10:00", endTime: "12:00" })
+    })
+  ]);
+  const ovStatuses = [ov1.status, ov2.status].sort();
+  results.concurrentOverlapPrevented = (ovStatuses[0] === 201 && ovStatuses[1] === 409) ? "PASS" : "FAIL";
+
+  // 11b-3. Concurrent identical slot double booking prevented (only one 201, one 409)
+  const [same1, same2] = await Promise.all([
+    fetch(`${API_BASE}/api/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${customerToken}` },
+      body: JSON.stringify({ providerId: regProvId, date: futureDate2, startTime: "09:00", endTime: "11:00" })
+    }),
+    fetch(`${API_BASE}/api/bookings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cust2Token}` },
+      body: JSON.stringify({ providerId: regProvId, date: futureDate2, startTime: "09:00", endTime: "11:00" })
+    })
+  ]);
+  const sameStatuses = [same1.status, same2.status].sort();
+  results.concurrentSameSlotPrevented = (sameStatuses[0] === 201 && sameStatuses[1] === 409) ? "PASS" : "FAIL";
+  const same1Json = await same1.json();
+  const same2Json = await same2.json();
+  const winnerBooking = same1.status === 201 ? same1Json.booking : same2Json.booking;
+  const winnerToken = same1.status === 201 ? customerToken : cust2Token;
+  const loserToken = same1.status === 201 ? cust2Token : customerToken;
+
+  // 11b-4. Booking IDOR: loser customer cannot modify status, update, or delete winner's booking
+  const idorStatusRes = await fetch(`${API_BASE}/api/bookings/${winnerBooking._id}/status`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${loserToken}` },
+    body: JSON.stringify({ status: "cancelled" })
+  });
+  const idorEditRes = await fetch(`${API_BASE}/api/bookings/${winnerBooking._id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${loserToken}` },
+    body: JSON.stringify({ notes: "hijacked" })
+  });
+  const idorDeleteRes = await fetch(`${API_BASE}/api/bookings/${winnerBooking._id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${loserToken}` }
+  });
+  results.bookingIdorRejected = (idorStatusRes.status === 403 && idorEditRes.status === 403 && idorDeleteRes.status === 403) ? "PASS" : "FAIL";
+
+  // 11b-5. Invalid booking status transition (pending -> completed) rejected, then pending -> confirmed -> completed succeeds
+  const skipTransRes = await fetch(`${API_BASE}/api/bookings/${winnerBooking._id}/status`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${regProvToken}` },
+    body: JSON.stringify({ status: "completed" })
+  });
+  const confirmTransRes = await fetch(`${API_BASE}/api/bookings/${winnerBooking._id}/status`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${regProvToken}` },
+    body: JSON.stringify({ status: "confirmed" })
+  });
+  const completeTransRes = await fetch(`${API_BASE}/api/bookings/${winnerBooking._id}/status`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${regProvToken}` },
+    body: JSON.stringify({ status: "completed" })
+  });
+  results.validStatusTransitionsEnforced = (skipTransRes.status === 400 && confirmTransRes.status === 200 && completeTransRes.status === 200) ? "PASS" : "FAIL";
+
+  // 11b-6. Review NoSQL injection, IDOR, and duplicate review prevention
+  const injReviewRes = await fetch(`${API_BASE}/api/providers/${regProvId}/reviews`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${winnerToken}` },
+    body: JSON.stringify({ bookingId: { $ne: null }, rating: 5, comment: "Injected" })
+  });
+  const idorReviewRes = await fetch(`${API_BASE}/api/providers/${regProvId}/reviews`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${loserToken}` },
+    body: JSON.stringify({ bookingId: winnerBooking._id, rating: 5, comment: "Other customer" })
+  });
+  const validRegReview = await fetch(`${API_BASE}/api/providers/${regProvId}/reviews`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${winnerToken}` },
+    body: JSON.stringify({ bookingId: winnerBooking._id, rating: 4, comment: "Good work" })
+  });
+  const dupRegReview = await fetch(`${API_BASE}/api/providers/${regProvId}/reviews`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${winnerToken}` },
+    body: JSON.stringify({ bookingId: winnerBooking._id, rating: 5, comment: "Duplicate" })
+  });
+  results.reviewSecurityRegressions = (injReviewRes.status === 400 && idorReviewRes.status === 400 && validRegReview.status === 201 && dupRegReview.status === 409) ? "PASS" : "FAIL";
+
+  // 11b-7. Regex safety and bad ObjectId handling
+  const regexQueryRes = await fetch(`${API_BASE}/api/providers?category=[invalid`);
+  const badBookingIdRes = await fetch(`${API_BASE}/api/bookings/not-an-id/status`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${regProvToken}` },
+    body: JSON.stringify({ status: "confirmed" })
+  });
+  results.inputSafetyRegressions = (regexQueryRes.status === 200 && badBookingIdRes.status === 404) ? "PASS" : "FAIL";
+
+  // Cleanup regression test data
+  await Review.deleteMany({ provider: regProvId });
+  await Booking.deleteMany({ provider: regProvId });
+  await Notification.deleteMany({ providerId: regProvId });
+  await Provider.findByIdAndDelete(regProvId);
+  await User.deleteMany({ email: "regprov@example.com" });
+
   const usersCountDuringRun = await User.countDocuments();
 
   // Restore the test slot and clean up test records
@@ -471,7 +630,10 @@ async function runTests() {
   await Notification.deleteMany({ bookingId: createdBookingId });
   await Provider.updateOne(
     { _id: providerWithSlot._id, "availability.date": testSlot.date, "availability.startTime": testSlot.startTime },
-    { $set: { "availability.$.isAvailable": true } }
+    {
+      $set: { "availability.$.isAvailable": true },
+      $pull: { activeSlotLocks: { date: testSlot.date, startTime: testSlot.startTime } }
+    }
   );
   await User.deleteMany({ email: { $in: ["testcustomer@example.com", "testprovider@example.com", "othercust@example.com"] } });
   await Provider.deleteMany({ email: "testprovider@example.com" });
@@ -523,9 +685,21 @@ async function runTests() {
   console.log(`Provider Count After: ${providerCountAfter}`);
   console.log(`Bookings Preserved: ${results.bookingsPreserved}`);
   console.log(`Reviews Preserved: ${results.reviewsPreserved}`);
+  console.log(`Past Date Booking Rejected: ${results.pastDateRejected}`);
+  console.log(`Concurrent Overlap Prevented: ${results.concurrentOverlapPrevented}`);
+  console.log(`Concurrent Same-Slot Prevented: ${results.concurrentSameSlotPrevented}`);
+  console.log(`Booking IDOR Rejected: ${results.bookingIdorRejected}`);
+  console.log(`Valid Status Transitions Enforced: ${results.validStatusTransitionsEnforced}`);
+  console.log(`Review Security Regressions: ${results.reviewSecurityRegressions}`);
+  console.log(`Input Safety Regressions: ${results.inputSafetyRegressions}`);
 
   // Disconnect mongoose
   await mongoose.disconnect();
+
+  const failedChecks = Object.entries(results).filter(([, value]) => value !== "PASS");
+  if (failedChecks.length > 0) {
+    throw new Error(`Test failures: ${failedChecks.map(([k, v]) => `${k}=${v}`).join(", ")}`);
+  }
 }
 
 runTests().catch(err => {

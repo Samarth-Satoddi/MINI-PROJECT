@@ -1,8 +1,8 @@
 import EventSection from "../components/EventSection";
 
-function EventsPage({ providers }) {
+function EventsPage({ providers, providersLoaded }) {
     return (
-        <>
+        <main className="page-shell page-enter">
             <section className="page-heading">
                 <p className="section-label">
                     Local professionals
@@ -15,8 +15,8 @@ function EventsPage({ providers }) {
                 </p>
             </section>
 
-            <EventSection providers={providers} title="All service providers" />
-        </>
+            <EventSection providers={providers} providersLoaded={providersLoaded} title="All service providers" />
+        </main>
     );
 }
 

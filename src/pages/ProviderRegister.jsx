@@ -61,16 +61,16 @@ function ProviderRegister() {
   }
 
   return (
-    <main className="page-shell">
+    <main className="page-shell page-enter">
       <section className="page-heading">
         <p className="section-label">Provider Portal</p>
         <h1>Register as a Service Provider</h1>
         <p>Offer your skills and services to customers. Set your rates, location, and manage availability.</p>
       </section>
 
-      <section className="provider-form-section auth-form-section">
-        <form className="provider-form" onSubmit={handleSubmit}>
-          {error && <p className="form-error">{error}</p>}
+      <section className="provider-form-section auth-form-section auth-form-section--wide">
+        <form className={`provider-form${error ? " form-has-error" : ""}`} onSubmit={handleSubmit}>
+          {error && <p className="form-error" key={error}>{error}</p>}
 
           <div className="form-group">
             <label htmlFor="provider-name">Business / Professional Name</label>

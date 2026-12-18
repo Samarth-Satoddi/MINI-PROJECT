@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { SERVICE_CATEGORIES } from "../config/categories";
+import { FeedbackToast } from "./FeedbackToast";
 
 const emptyProvider = {
   name: "",
@@ -26,16 +27,23 @@ function getInitialFormData(editingProvider) {
   };
 }
 
+let slotKeyCounter = 0;
+function makeSlotKey() {
+  slotKeyCounter += 1;
+  return `slot-${slotKeyCounter}`;
+}
+
 function getInitialAvailability(editingProvider) {
   if (Array.isArray(editingProvider?.availability) && editingProvider.availability.length > 0) {
     return editingProvider.availability.map(slot => ({
+      _key: slot._id || makeSlotKey(),
       date: slot.date || "",
       startTime: slot.startTime || "",
       endTime: slot.endTime || "",
       isAvailable: slot.isAvailable !== undefined ? slot.isAvailable : true,
     }));
   }
-  return [{ date: "", startTime: "", endTime: "" }];
+  return [{ _key: makeSlotKey(), date: "", startTime: "", endTime: "" }];
 }
 
 function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelEdit }) {
@@ -57,7 +65,7 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
   }
 
   function addSlot() {
-    setAvailability([...availability, { date: "", startTime: "", endTime: "" }]);
+    setAvailability([...availability, { _key: makeSlotKey(), date: "", startTime: "", endTime: "" }]);
   }
 
   function removeSlot(index) {
@@ -77,11 +85,17 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
     }
 
     try {
+      const sanitizedAvailability = availability.map((slot) => ({
+        date: slot.date,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        ...(slot.isAvailable !== undefined ? { isAvailable: slot.isAvailable } : {}),
+      }));
       const payload = {
         ...formData,
         hourlyRate: Number(formData.hourlyRate),
         services: formData.services.split(",").map(service => service.trim()).filter(Boolean),
-        availability,
+        availability: sanitizedAvailability,
       };
 
       if (editingProvider && onUpdateProvider) {
@@ -90,7 +104,7 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
       } else {
         await onAddProvider(payload);
         setFormData(emptyProvider);
-        setAvailability([{ date: "", startTime: "", endTime: "" }]);
+        setAvailability([{ _key: makeSlotKey(), date: "", startTime: "", endTime: "" }]);
         setMessage("Profile submitted successfully! Your listing is pending admin approval before appearing in public search.");
       }
     } catch (error) {
@@ -103,7 +117,7 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
       <p className="section-label">For local professionals</p>
       <h2>{editingProvider ? `Update Provider: ${editingProvider.name}` : "Create a provider profile"}</h2>
 
-      <form className="provider-form" onSubmit={handleSubmit}>
+      <form className={`provider-form${formError ? " form-has-error" : ""}`} onSubmit={handleSubmit}>
         <div className="form-group">
           <label htmlFor="name">Provider name</label>
           <input id="name" name="name" value={formData.name} onChange={handleChange} required />
@@ -152,7 +166,7 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
         <fieldset className="availability-editor full-width">
           <legend>Availability calendar</legend>
           {availability.map((slot, index) => (
-            <div className="availability-row" key={index}>
+            <div className="availability-row" key={slot._key || index}>
               <label>
                 Date
                 <input type="date" name="date" value={slot.date} onChange={event => handleSlotChange(index, event)} required />
@@ -175,8 +189,9 @@ function EventForm({ onAddProvider, onUpdateProvider, editingProvider, onCancelE
           <button className="text-button" type="button" onClick={addSlot}>Add another time</button>
         </fieldset>
 
-        {formError && <p className="form-error">{formError}</p>}
-        {message && <p className="form-success">{message}</p>}
+        {formError && <p className="form-error" key={formError}>{formError}</p>}
+        {message && <p className="form-success" key={message}>{message}</p>}
+        <FeedbackToast message={message} />
 
         <div className="provider-form-actions">
           <button className="submit-button" type="submit">

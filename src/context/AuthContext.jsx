@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect, useCallback } from "react";
 
 const AuthContext = createContext(null);
 
@@ -23,6 +23,25 @@ export function AuthProvider({ children }) {
     }
   });
   const [loading, setLoading] = useState(() => Boolean(localStorage.getItem("token")));
+
+  const logout = useCallback(() => {
+    setToken("");
+    setUser(null);
+    setProviderProfile(null);
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    localStorage.removeItem("providerProfile");
+  }, []);
+
+  useEffect(() => {
+    const handleAuthExpired = () => {
+      logout();
+    };
+    window.addEventListener("auth-expired", handleAuthExpired);
+    return () => {
+      window.removeEventListener("auth-expired", handleAuthExpired);
+    };
+  }, [logout]);
 
   useEffect(() => {
     if (!token) {
@@ -62,7 +81,7 @@ export function AuthProvider({ children }) {
     return () => {
       isCurrent = false;
     };
-  }, [token]);
+  }, [token, logout]);
 
   function login(authData) {
     setToken(authData.token);
@@ -76,15 +95,6 @@ export function AuthProvider({ children }) {
     } else {
       localStorage.removeItem("providerProfile");
     }
-  }
-
-  function logout() {
-    setToken("");
-    setUser(null);
-    setProviderProfile(null);
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
-    localStorage.removeItem("providerProfile");
   }
 
   const value = {

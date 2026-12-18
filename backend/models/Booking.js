@@ -25,4 +25,14 @@ const bookingSchema = new mongoose.Schema({
     notes: String
 }, { timestamps: true });
 
+bookingSchema.index({ customer: 1, createdAt: -1 });
+bookingSchema.index({ provider: 1, date: 1, status: 1 });
+bookingSchema.index(
+    { provider: 1, date: 1, startTime: 1, endTime: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { status: { $in: ["pending", "confirmed"] } }
+    }
+);
+
 module.exports = mongoose.model("Booking", bookingSchema);

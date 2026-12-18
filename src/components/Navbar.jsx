@@ -6,6 +6,7 @@ import { API_URL } from "../config/api";
 function Navbar() {
   const { isAuthenticated, isCustomer, isProvider, user, token, logout } = useAuth();
   const [unreadCount, setUnreadCount] = useState(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -41,28 +42,48 @@ function Navbar() {
   }
 
   function handleLogout() {
+    setMobileMenuOpen(false);
     logout();
     navigate("/");
   }
 
+  function closeMobileMenu() {
+    setMobileMenuOpen(false);
+  }
+
   return (
     <nav className="navbar">
-      <NavLink className="brand-name" to="/">
-        Local Services
-      </NavLink>
+      <div className="nav-top-row">
+        <NavLink className="brand-name" to="/" onClick={closeMobileMenu}>
+          Local Services
+        </NavLink>
 
-      <div className="nav-links">
-        <NavLink className={getNavLinkClass} to="/">
+        <button
+          type="button"
+          className="nav-toggle"
+          aria-expanded={mobileMenuOpen}
+          aria-controls="primary-nav-links"
+          aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+          onClick={() => setMobileMenuOpen(prev => !prev)}
+        >
+          <span className="nav-toggle-bar" />
+          <span className="nav-toggle-bar" />
+          <span className="nav-toggle-bar" />
+        </button>
+      </div>
+
+      <div id="primary-nav-links" className={`nav-links${mobileMenuOpen ? " nav-links--open" : ""}`}>
+        <NavLink className={getNavLinkClass} to="/" onClick={closeMobileMenu}>
           Home
         </NavLink>
 
-        <NavLink className={getNavLinkClass} to="/services">
+        <NavLink className={getNavLinkClass} to="/services" onClick={closeMobileMenu}>
           Find services
         </NavLink>
 
         {/* Customer bookings link */}
         {isAuthenticated && isCustomer && (
-          <NavLink className={getNavLinkClass} to="/bookings">
+          <NavLink className={getNavLinkClass} to="/bookings" onClick={closeMobileMenu}>
             My Bookings
           </NavLink>
         )}
@@ -70,13 +91,13 @@ function Navbar() {
         {/* Not logged in: show customer & provider access */}
         {!isAuthenticated && (
           <>
-            <NavLink className={getNavLinkClass} to="/bookings">
+            <NavLink className={getNavLinkClass} to="/bookings" onClick={closeMobileMenu}>
               Bookings
             </NavLink>
-            <NavLink className={getNavLinkClass} to="/provider/login">
+            <NavLink className={getNavLinkClass} to="/provider/login" onClick={closeMobileMenu}>
               For providers
             </NavLink>
-            <NavLink className={getNavLinkClass} to="/customer/login">
+            <NavLink className={getNavLinkClass} to="/customer/login" onClick={closeMobileMenu}>
               Customer Login
             </NavLink>
           </>
@@ -84,24 +105,16 @@ function Navbar() {
 
         {/* Logged in as Provider: show Dashboard & Notification Badge */}
         {isAuthenticated && isProvider && (
-          <NavLink className={getNavLinkClass} to="/provider/dashboard">
-            Provider Dashboard {displayedUnreadCount > 0 && <span style={{
-              marginLeft: "6px",
-              background: "#ef4444",
-              color: "white",
-              padding: "2px 7px",
-              borderRadius: "10px",
-              fontSize: "12px",
-              fontWeight: "700"
-            }}>🔔 {displayedUnreadCount}</span>}
+          <NavLink className={getNavLinkClass} to="/provider/dashboard" onClick={closeMobileMenu}>
+            Provider Dashboard {displayedUnreadCount > 0 && <span className="nav-notif-badge">🔔 {displayedUnreadCount}</span>}
           </NavLink>
         )}
 
-        <NavLink className={getNavLinkClass} to="/about">
+        <NavLink className={getNavLinkClass} to="/about" onClick={closeMobileMenu}>
           About
         </NavLink>
 
-        <NavLink className={getNavLinkClass} to="/admin">
+        <NavLink className={getNavLinkClass} to="/admin" onClick={closeMobileMenu}>
           Admin
         </NavLink>
 

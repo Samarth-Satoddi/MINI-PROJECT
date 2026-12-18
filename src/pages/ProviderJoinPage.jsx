@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import EventForm from "../components/EventForm";
+import { FeedbackToast } from "../components/FeedbackToast";
 import { useAuth } from "../context/AuthContext";
 
 function ProviderJoinPage({
@@ -57,7 +58,7 @@ function ProviderJoinPage({
     }
 
     return (
-        <main className="page-shell">
+        <main className="page-shell page-enter">
             <section className="page-heading join-heading">
                 <p className="section-label">For local professionals</p>
                 <h1>Offer your services nearby</h1>
@@ -70,8 +71,9 @@ function ProviderJoinPage({
                 </p>
             </section>
 
-            {actionMessage && <p className="form-success banner-message">{actionMessage}</p>}
-            {actionError && <p className="form-error banner-message">{actionError}</p>}
+            {actionMessage && <p className="form-success banner-message" key={actionMessage}>{actionMessage}</p>}
+            {actionError && <p className="form-error banner-message" key={actionError}>{actionError}</p>}
+            <FeedbackToast message={actionMessage} />
 
             <EventForm
                 key={editingProvider?._id || "new"}

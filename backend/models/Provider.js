@@ -27,7 +27,20 @@ const providerSchema = new mongoose.Schema({
         ref: "User",
         default: null
     },
-    availability: [availabilitySchema]
+    availability: [availabilitySchema],
+    activeSlotLocks: [
+        {
+            lockId: { type: String, required: true },
+            date: { type: String, required: true },
+            startTime: { type: String, required: true },
+            endTime: { type: String, required: true }
+        }
+    ]
 }, { timestamps: true });
+
+providerSchema.index({ verified: 1, verificationStatus: 1, category: 1, location: 1 });
+providerSchema.index({ verificationStatus: 1, createdAt: -1 });
+providerSchema.index({ userId: 1 });
+providerSchema.index({ email: 1 });
 
 module.exports = mongoose.model("Provider", providerSchema);

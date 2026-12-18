@@ -1,6 +1,12 @@
 const dns = require("dns");
 const mongoose = require("mongoose");
 const path = require("path");
+
+const testDbUri = process.env.TEST_MONGODB_URI || "mongodb://127.0.0.1:27017/localservices_test";
+if (!process.env.ALLOW_ATLAS_TESTS && process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
+    throw new Error("Refusing to run testFeatures against an Atlas mongodb+srv URI. Use TEST_MONGODB_URI or local MongoDB.");
+}
+process.env.MONGODB_URI = testDbUri;
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 if (process.env.MONGODB_URI && process.env.MONGODB_URI.startsWith("mongodb+srv://")) {
     dns.setServers(["8.8.8.8"]);
@@ -90,14 +96,19 @@ async function runTests() {
             throw new Error(`Test 1 Failed: Expected verified === false, got '${providerADoc.verified}'`);
         }
 
-        // Check that Provider A does NOT appear in public provider search
+        // Check that Provider A does NOT appear in public provider search or by direct ID before approval
         const publicSearchRes1 = await fetch(`${BASE_URL}/api/providers`);
         const publicProviders1 = await publicSearchRes1.json();
         const foundInPublic = publicProviders1.some(p => p._id.toString() === providerADoc._id.toString());
         if (foundInPublic) {
             throw new Error("Test 1 Failed: Pending provider appeared in public search results!");
         }
-        console.log("✓ TEST 1 PASSED: Provider A registered with verificationStatus = 'pending', verified = false, and hidden from public search.");
+        const directPendingRes = await fetch(`${BASE_URL}/api/providers/${providerADoc._id}`);
+        const directPendingAvailRes = await fetch(`${BASE_URL}/api/providers/${providerADoc._id}/availability`);
+        if (directPendingRes.status !== 404 || directPendingAvailRes.status !== 404) {
+            throw new Error(`Test 1 Failed: Pending provider was accessible publicly (${directPendingRes.status}/${directPendingAvailRes.status})!`);
+        }
+        console.log("✓ TEST 1 PASSED: Provider A registered with verificationStatus = 'pending', verified = false, and hidden from public search & direct ID lookup.");
 
         // --------------------------------------------------
         // TEST 2: Admin Login & Pending Applications in Dashboard
@@ -349,7 +360,39 @@ async function runTests() {
         if (!providerBDocInDb) {
             throw new Error("Test 8 Failed: Provider B document was deleted instead of retained as rejected!");
         }
-        console.log("✓ TEST 8 PASSED: Provider B rejected, preserved in DB with verificationStatus = 'rejected', and hidden from public search.");
+
+        // Regression checks: rejected provider hidden from direct ID, notification DELETE IDOR blocked, admin filter sanitized, untrusted .vercel.app CORS blocked
+        const directRejectedRes = await fetch(`${BASE_URL}/api/providers/${providerBDoc._id}`);
+        if (directRejectedRes.status !== 404) {
+            throw new Error(`Regression Failed: Rejected provider returned ${directRejectedRes.status} on public GET /api/providers/:id`);
+        }
+
+        const notifDeleteIdor = await fetch(`${BASE_URL}/api/notifications/${createdNotificationId}`, {
+            method: "DELETE",
+            headers: { "Authorization": `Bearer ${tokenProviderB}` }
+        });
+        if (notifDeleteIdor.status !== 403) {
+            throw new Error(`Regression Failed: Provider B deleting Provider A notification returned ${notifDeleteIdor.status}`);
+        }
+
+        const adminBadStatus = await fetch(`${BASE_URL}/api/admin/providers?status=invalid_status`, {
+            headers: { "x-admin-key": ADMIN_KEY }
+        });
+        const adminOpStatus = await fetch(`${BASE_URL}/api/admin/providers?status[$ne]=approved`, {
+            headers: { "x-admin-key": ADMIN_KEY }
+        });
+        if (adminBadStatus.status !== 400 || adminOpStatus.status !== 400) {
+            throw new Error(`Regression Failed: Admin status filter check returned ${adminBadStatus.status} / ${adminOpStatus.status}`);
+        }
+
+        const evilCorsRes = await fetch(`${BASE_URL}/api/providers`, {
+            headers: { "Origin": "https://evil-attacker.vercel.app" }
+        });
+        if (evilCorsRes.headers.get("access-control-allow-origin")) {
+            throw new Error("Regression Failed: Untrusted .vercel.app origin received CORS allow header!");
+        }
+
+        console.log("✓ TEST 8 PASSED: Provider B rejected, preserved in DB with verificationStatus = 'rejected', hidden from public search & direct ID, and security regressions verified.");
 
         console.log("\n==================================================");
         console.log("ALL 8 VERIFICATION TESTS PASSED SUCCESSFULLY! 🎉");

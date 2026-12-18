@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "../context/AuthContext";
-import { API_URL } from "../config/api";
+import { API_URL, handleAuthResponseStatus } from "../config/api";
 import { SERVICE_CATEGORIES } from "../config/categories";
+import { DashboardSkeleton } from "../components/LoadingSkeletons";
+import { FeedbackToast } from "../components/FeedbackToast";
 
 /* ─── tiny helpers ─────────────────────────────────────── */
 function StatusBadge({ status }) {
@@ -11,11 +13,11 @@ function StatusBadge({ status }) {
     rejected: { label: "✕ Rejected",                cls: "vbadge vbadge--rejected" },
   };
   const { label, cls } = map[status] || map.pending;
-  return <span className={cls}>{label}</span>;
+  return <span key={status} className={cls}>{label}</span>;
 }
 
 function BookingStatusBadge({ status }) {
-  return <span className={`bstatus bstatus--${status}`}>{status}</span>;
+  return <span key={status} className={`bstatus bstatus--${status}`}>{status}</span>;
 }
 
 function StatCard({ icon, label, value, sub }) {
@@ -56,6 +58,7 @@ function ProviderDashboard() {
       fetch(`${API_URL}/api/bookings`,        { headers: { Authorization: `Bearer ${token}` } }),
       fetch(`${API_URL}/api/notifications`,   { headers: { Authorization: `Bearer ${token}` } }),
     ]);
+    [provRes, bookRes, notifRes].forEach(res => handleAuthResponseStatus(res, Boolean(token)));
     const [provData, bookData, notifData] = await Promise.all([
       provRes.json(),
       bookRes.json(),
@@ -162,6 +165,7 @@ function ProviderDashboard() {
         body: JSON.stringify(payload),
       });
       const data = await res.json();
+      handleAuthResponseStatus(res, Boolean(token));
       if (!res.ok) throw new Error(data.message || "Failed to update profile.");
       setProvider(data.provider);
       if (setProviderProfile) setProviderProfile(data.provider);
@@ -180,6 +184,7 @@ function ProviderDashboard() {
         body: JSON.stringify({ status }),
       });
       const data = await res.json();
+      handleAuthResponseStatus(res, Boolean(token));
       if (!res.ok) throw new Error(data.message || "Could not update booking status.");
       setMessage(`Booking marked as ${status}.`);
       loadDashboardData();
@@ -195,6 +200,7 @@ function ProviderDashboard() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
+      handleAuthResponseStatus(res, Boolean(token));
       if (!res.ok) throw new Error(data.message || "Could not delete booking.");
       setMessage("Booking deleted.");
       loadDashboardData();
@@ -210,6 +216,7 @@ function ProviderDashboard() {
         method: "DELETE", headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
+      handleAuthResponseStatus(res, Boolean(token));
       if (!res.ok) throw new Error(data.message || "Failed to delete provider profile.");
       alert("Provider profile deleted.");
       logout(); window.location.href = "/";
@@ -226,6 +233,7 @@ function ProviderDashboard() {
         body: JSON.stringify({ availability: updatedSlots }),
       });
       const data = await res.json();
+      handleAuthResponseStatus(res, Boolean(token));
       if (!res.ok) throw new Error(data.message || "Could not update availability.");
       setAvailabilitySlots(data.availability);
       setMessage("Availability updated.");
@@ -252,24 +260,24 @@ function ProviderDashboard() {
   const unreadCount    = notifications.filter(n => !n.isRead).length;
   const openSlots      = availabilitySlots.filter(s => s.isAvailable).length;
   const upcomingBooks  = bookings.filter(b => b.status === "pending" || b.status === "confirmed");
+  const dashboardTabs  = [
+    { id: "overview",      label: "Overview" },
+    { id: "bookings",      label: `Bookings (${bookings.length})` },
+    { id: "availability",  label: "Availability" },
+    { id: "notifications", label: unreadCount > 0 ? `Notifications 🔴${unreadCount}` : "Notifications" },
+  ];
+  const activeTabIndex = Math.max(0, dashboardTabs.findIndex(t => t.id === activeTab));
 
   /* ── loading ────────────────────────────────────────── */
   if (loading) {
-    return (
-      <main className="db-shell">
-        <div className="db-loading">
-          <div className="db-spinner" />
-          <p>Loading your dashboard…</p>
-        </div>
-      </main>
-    );
+    return <DashboardSkeleton />;
   }
 
   /* ══════════════════════════════════════════════════════
      RENDER
   ══════════════════════════════════════════════════════ */
   return (
-    <main className="db-shell">
+    <main className="db-shell page-enter">
 
       {/* ── HEADER ──────────────────────────────────────── */}
       <header className="db-header">
@@ -297,8 +305,9 @@ function ProviderDashboard() {
       </header>
 
       {/* ── BANNERS ─────────────────────────────────────── */}
-      {error   && <div className="db-banner db-banner--error">{error}</div>}
-      {message && <div className="db-banner db-banner--success">{message}</div>}
+      {error   && <div className="db-banner db-banner--error" key={error}>{error}</div>}
+      {message && <div className="db-banner db-banner--success" key={message}>{message}</div>}
+      <FeedbackToast message={message} />
 
       {/* ── APPROVAL NOTICE ─────────────────────────────── */}
       {provider?.verificationStatus === "pending" && (
@@ -323,15 +332,12 @@ function ProviderDashboard() {
       </section>
 
       {/* ── TABS ────────────────────────────────────────── */}
-      <nav className="db-tabs">
-        {[
-          { id: "overview",       label: "Overview"       },
-          { id: "bookings",       label: `Bookings (${bookings.length})` },
-          { id: "availability",   label: "Availability"   },
-          { id: "notifications",  label: unreadCount > 0 ? `Notifications 🔴${unreadCount}` : "Notifications" },
-        ].map(t => (
+      <nav className="db-tabs" style={{ "--tab-index": activeTabIndex }} aria-label="Dashboard sections">
+        <div className="db-tab-indicator" aria-hidden="true" />
+        {dashboardTabs.map(t => (
           <button
             key={t.id}
+            type="button"
             className={`db-tab${activeTab === t.id ? " db-tab--active" : ""}`}
             onClick={() => setActiveTab(t.id)}
           >
@@ -344,7 +350,7 @@ function ProviderDashboard() {
           TAB: OVERVIEW
       ══════════════════════════════════════════════════ */}
       {activeTab === "overview" && (
-        <div className="db-grid-2">
+        <div className="db-grid-2 db-tab-panel" key="overview">
 
           {/* PROFILE CARD */}
           <div className="db-card">
@@ -364,7 +370,7 @@ function ProviderDashboard() {
             </div>
 
             {isEditingProfile ? (
-              <form className="db-profile-form" onSubmit={handleUpdateProfileSubmit}>
+              <form className={`db-profile-form${error ? " form-has-error" : ""}`} onSubmit={handleUpdateProfileSubmit}>
                 <div className="db-form-grid">
                   <div className="form-group">
                     <label htmlFor="edit-name">Provider Name</label>
@@ -521,7 +527,7 @@ function ProviderDashboard() {
           TAB: BOOKINGS
       ══════════════════════════════════════════════════ */}
       {activeTab === "bookings" && (
-        <div className="db-card">
+        <div className="db-card db-tab-panel" key="bookings">
           <div className="db-card-head">
             <h2 className="db-card-title">📋 Booking Requests</h2>
             <span className="db-count-pill">{bookings.length} total</span>
@@ -588,7 +594,7 @@ function ProviderDashboard() {
           TAB: AVAILABILITY
       ══════════════════════════════════════════════════ */}
       {activeTab === "availability" && (
-        <div className="db-card">
+        <div className="db-card db-tab-panel" key="availability">
           <div className="db-card-head">
             <h2 className="db-card-title">📅 Availability Schedule</h2>
             <span className="db-count-pill">{openSlots} open slot{openSlots !== 1 ? "s" : ""}</span>
@@ -597,7 +603,7 @@ function ProviderDashboard() {
           {/* Add slot form */}
           <div className="db-add-slot-wrap">
             <h3 className="db-subsection-title">Add New Time Slot</h3>
-            <form className="db-add-slot-form" onSubmit={handleAddSlot}>
+            <form className={`db-add-slot-form${error ? " form-has-error" : ""}`} onSubmit={handleAddSlot}>
               <label className="db-slot-label">
                 Date
                 <input type="date" required value={newSlot.date}
@@ -627,7 +633,7 @@ function ProviderDashboard() {
           ) : (
             <div className="db-slots-list">
               {availabilitySlots.map((slot, index) => (
-                <div className={`db-slot-item${slot.isAvailable ? "" : " db-slot-item--booked"}`} key={index}>
+                <div className={`db-slot-item${slot.isAvailable ? "" : " db-slot-item--booked"}`} key={slot._id || `${slot.date}-${slot.startTime}-${slot.endTime}-${index}`}>
                   <div className="db-slot-info">
                     <span className="db-slot-date">📅 {slot.date}</span>
                     <span className="db-slot-time">⏰ {slot.startTime} – {slot.endTime}</span>
@@ -649,7 +655,7 @@ function ProviderDashboard() {
           TAB: NOTIFICATIONS
       ══════════════════════════════════════════════════ */}
       {activeTab === "notifications" && (
-        <div className="db-card">
+        <div className="db-card db-tab-panel" key="notifications">
           <div className="db-card-head">
             <h2 className="db-card-title">
               🔔 Notifications

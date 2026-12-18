@@ -49,7 +49,7 @@ function CustomerRegister() {
   }
 
   return (
-    <main className="page-shell">
+    <main className="page-shell page-enter">
       <section className="page-heading">
         <p className="section-label">Customer Portal</p>
         <h1>Create Customer Account</h1>
@@ -57,8 +57,8 @@ function CustomerRegister() {
       </section>
 
       <section className="provider-form-section auth-form-section">
-        <form className="provider-form" onSubmit={handleSubmit}>
-          {error && <p className="form-error">{error}</p>}
+        <form className={`provider-form${error ? " form-has-error" : ""}`} onSubmit={handleSubmit}>
+          {error && <p className="form-error" key={error}>{error}</p>}
 
           <div className="form-group full-width">
             <label htmlFor="customer-name">Full Name</label>

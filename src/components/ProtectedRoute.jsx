@@ -1,12 +1,13 @@
 import { Navigate, useLocation } from "react-router";
 import { useAuth } from "../context/AuthContext";
+import { PageShellSkeleton } from "./LoadingSkeletons";
 
 export function ProtectedRoute({ children, allowedRole, redirectPath }) {
   const { isAuthenticated, user, loading } = useAuth();
   const location = useLocation();
 
   if (loading) {
-    return <div className="page-shell"><p>Loading session...</p></div>;
+    return <PageShellSkeleton />;
   }
 
   if (!isAuthenticated) {

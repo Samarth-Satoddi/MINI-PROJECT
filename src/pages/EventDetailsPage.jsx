@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useParams, useNavigate } from "react-router";
 import { useAuth } from "../context/AuthContext";
 
-import { API_URL } from "../config/api";
+import { API_URL, handleAuthResponseStatus } from "../config/api";
+import { ProviderDetailsSkeleton } from "../components/LoadingSkeletons";
+import { FeedbackToast } from "../components/FeedbackToast";
 
 function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBooking, onRefreshProviders }) {
     const { providerId } = useParams();
@@ -27,12 +29,17 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
     });
     const [formError, setFormError] = useState("");
     const [message, setMessage] = useState("");
+    const [isBookingSubmitting, setIsBookingSubmitting] = useState(false);
+    const [isReviewSubmitting, setIsReviewSubmitting] = useState(false);
 
     const effectiveCustomerName = bookingForm.customerName ?? user?.name ?? "";
     const effectiveCustomerEmail = bookingForm.customerEmail ?? user?.email ?? "";
     const effectiveReviewerName = reviewForm.reviewerName ?? user?.name ?? "";
 
     useEffect(() => {
+        if (!provider) {
+            return;
+        }
         let isCurrent = true;
 
         Promise.all([
@@ -52,7 +59,7 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
         return () => {
             isCurrent = false;
         };
-    }, [providerId]);
+    }, [providerId, provider]);
 
     const availableSlots = (availability || []).filter(slot => slot && slot.isAvailable);
     const reviewedBookingIds = new Set(
@@ -90,6 +97,7 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
             return;
         }
 
+        setIsBookingSubmitting(true);
         try {
             await onCreateBooking({
                 providerId,
@@ -102,9 +110,12 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
             setSelectedSlot("");
             setMessage("Booking created successfully. The provider has been notified. View your appointment under Bookings.");
             const response = await fetch(`${API_URL}/api/providers/${providerId}/availability`);
-            setAvailability(await response.json());
+            const nextSlots = await response.json();
+            setAvailability(Array.isArray(nextSlots) ? nextSlots : []);
         } catch (error) {
             setFormError(error.message);
+        } finally {
+            setIsBookingSubmitting(false);
         }
     }
 
@@ -118,6 +129,7 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
             return;
         }
 
+        setIsReviewSubmitting(true);
         try {
             const response = await fetch(`${API_URL}/api/providers/${providerId}/reviews`, {
                 method: "POST",
@@ -131,6 +143,7 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
                     rating: Number(reviewForm.rating),
                 }),
             });
+            handleAuthResponseStatus(response, Boolean(token));
             const data = await response.json();
             if (!response.ok) throw new Error(data.message || "Review could not be submitted.");
             setReviews([data.review, ...reviews]);
@@ -141,25 +154,29 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
             }
         } catch (error) {
             setFormError(error.message);
+        } finally {
+            setIsReviewSubmitting(false);
         }
     }
 
     if (!providersLoaded) {
-        return <section className="page-heading"><h1>Loading provider...</h1></section>;
+        return <ProviderDetailsSkeleton />;
     }
 
     if (!provider) {
         return (
-            <section className="page-heading">
-                <h1>Provider not found</h1>
-                <p>The provider you are looking for does not exist or has been removed.</p>
-                <Link to="/services">Back to all services</Link>
-            </section>
+            <main className="page-shell page-enter">
+                <section className="page-heading about-card">
+                    <h1>Provider not found</h1>
+                    <p>The provider you are looking for does not exist or has been removed.</p>
+                    <Link className="details-button" style={{ marginTop: "16px" }} to="/services">Back to all services</Link>
+                </section>
+            </main>
         );
     }
 
     return (
-        <main className="provider-details-page">
+        <main className="provider-details-page page-enter">
             <p className="section-label">{provider.category}</p>
             <h1>{provider.name}</h1>
             <p className="provider-description">{provider.description}</p>
@@ -203,7 +220,7 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
                     </p>
                 )}
 
-                <form className="provider-form booking-form" onSubmit={handleBookingSubmit}>
+                <form className={`provider-form booking-form${formError ? " form-has-error" : ""}`} onSubmit={handleBookingSubmit}>
                     <div className="form-group">
                         <label htmlFor="customerName">Your name</label>
                         <input id="customerName" value={effectiveCustomerName} onChange={event => setBookingForm({ ...bookingForm, customerName: event.target.value })} required />
@@ -233,10 +250,11 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
                         <label htmlFor="notes">Notes</label>
                         <textarea id="notes" value={bookingForm.notes} onChange={event => setBookingForm({ ...bookingForm, notes: event.target.value })} />
                     </div>
-                    {formError && <p className="form-error">{formError}</p>}
-                    {message && <p className="form-success">{message}</p>}
-                    <button className="submit-button" type="submit">
-                        {isAuthenticated ? "Request booking" : "Log In to Book"}
+                    {formError && <p className="form-error" key={formError}>{formError}</p>}
+                    {message && <p className="form-success" key={message}>{message}</p>}
+                    <FeedbackToast message={message} />
+                    <button className="submit-button" type="submit" disabled={isBookingSubmitting}>
+                        {isBookingSubmitting ? "Submitting..." : (isAuthenticated ? "Request booking" : "Log In to Book")}
                     </button>
                 </form>
             </section>
@@ -250,17 +268,18 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
                     <div className="review-list">
                         {reviews.map(review => (
                             <article className="review-item" key={review._id}>
-                                <div>
-                                    <p><strong>{review.reviewerName}</strong> · {review.rating} / 5</p>
-                                    <p>{review.comment}</p>
+                                <div className="review-heading">
+                                    <strong>{review.reviewerName}</strong>
+                                    <span>{review.rating} / 5</span>
                                 </div>
+                                <p>{review.comment}</p>
                             </article>
                         ))}
                     </div>
                 )}
 
                 {completedBookings.length > 0 && isAuthenticated && isCustomer && (
-                    <form className="provider-form review-form" onSubmit={handleReviewSubmit}>
+                    <form className={`provider-form review-form${formError ? " form-has-error" : ""}`} onSubmit={handleReviewSubmit}>
                         <h3>Leave a review</h3>
                         <div className="form-group">
                             <label htmlFor="bookingId">Completed booking</label>
@@ -289,7 +308,9 @@ function EventDetailsPage({ providers, providersLoaded, bookings, onCreateBookin
                             <label htmlFor="comment">Comment</label>
                             <textarea id="comment" value={reviewForm.comment} onChange={event => setReviewForm({ ...reviewForm, comment: event.target.value })} required />
                         </div>
-                        <button className="submit-button" type="submit">Submit review</button>
+                        <button className="submit-button" type="submit" disabled={isReviewSubmitting}>
+                            {isReviewSubmitting ? "Submitting..." : "Submit review"}
+                        </button>
                     </form>
                 )}
             </section>

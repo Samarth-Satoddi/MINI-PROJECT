@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Routes, Route } from "react-router";
+import { Routes, Route, Link } from "react-router";
 
 import "./App.css";
 
@@ -22,7 +22,7 @@ import AdminPage from "./pages/AdminPage";
 import { ProtectedRoute } from "./components/ProtectedRoute";
 import { useAuth } from "./context/AuthContext";
 
-import { API_URL } from "./config/api";
+import { API_URL, handleAuthResponseStatus } from "./config/api";
 
 async function apiRequest(path, options = {}) {
     const token = localStorage.getItem("token");
@@ -39,6 +39,7 @@ async function apiRequest(path, options = {}) {
         ...options,
         headers,
     });
+    handleAuthResponseStatus(response, Boolean(token));
     const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
@@ -56,9 +57,15 @@ function App() {
     const [loadError, setLoadError] = useState("");
 
     const loadProviders = useCallback(async () => {
-        const data = await apiRequest("/api/providers");
-        setProviders(data);
-        setProvidersLoaded(true);
+        try {
+            const data = await apiRequest("/api/providers");
+            setProviders(data);
+            setLoadError("");
+        } catch (error) {
+            setLoadError(error.message);
+        } finally {
+            setProvidersLoaded(true);
+        }
     }, []);
 
     const loadBookings = useCallback(async () => {
@@ -82,10 +89,13 @@ function App() {
             .then(data => {
                 if (!isCurrent) return;
                 setProviders(data);
-                setProvidersLoaded(true);
+                setLoadError("");
             })
             .catch(error => {
                 if (isCurrent) setLoadError(error.message);
+            })
+            .finally(() => {
+                if (isCurrent) setProvidersLoaded(true);
             });
 
         return () => {
@@ -186,6 +196,7 @@ function App() {
                     element={
                         <HomePage
                             providers={providers}
+                            providersLoaded={providersLoaded}
                         />
                     }
                 />
@@ -195,6 +206,7 @@ function App() {
                     element={
                         <EventsPage
                             providers={providers}
+                            providersLoaded={providersLoaded}
                         />
                     }
                 />
@@ -266,7 +278,21 @@ function App() {
 
                 <Route
                     path="/admin"
-                    element={<AdminPage />}
+                    element={<AdminPage onProvidersChanged={loadProviders} />}
+                />
+
+                <Route
+                    path="*"
+                    element={
+                        <main className="page-shell page-enter">
+                            <section className="page-heading">
+                                <p className="section-label">404</p>
+                                <h1>Page not found</h1>
+                                <p>The page you requested does not exist.</p>
+                                <Link className="details-button" style={{ marginTop: "16px" }} to="/">Back to home</Link>
+                            </section>
+                        </main>
+                    }
                 />
             </Routes>
 

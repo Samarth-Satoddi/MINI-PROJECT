@@ -1,8 +1,9 @@
 import { useState } from "react";
 import EventCard from "./EventCard";
+import { ProviderGridSkeleton } from "./LoadingSkeletons";
 import { SERVICE_CATEGORIES } from "../config/categories";
 
-function EventSection({ providers, title = "Find a local professional" }) {
+function EventSection({ providers, providersLoaded = true, title = "Find a local professional" }) {
   const [searchText, setSearchText] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [locationText, setLocationText] = useState("");
@@ -61,7 +62,9 @@ function EventSection({ providers, title = "Find a local professional" }) {
         />
       </div>
 
-      {filteredProviders.length === 0 ? (
+      {!providersLoaded ? (
+        <ProviderGridSkeleton count={6} />
+      ) : filteredProviders.length === 0 ? (
         <p className="empty-message">No verified providers match those filters yet.</p>
       ) : (
         <div className="provider-grid">
