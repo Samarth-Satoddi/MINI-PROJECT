@@ -40,3 +40,4 @@ atlas-credentials.env
 .venv
 playwright-report
 test-results
+backend/seed-output/
