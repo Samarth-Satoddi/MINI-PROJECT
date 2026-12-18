@@ -6,6 +6,7 @@ import { CardGridSkeleton } from "../components/LoadingSkeletons";
 import { FeedbackToast } from "../components/FeedbackToast";
 import { SERVICE_CATEGORIES } from "../config/categories";
 import { API_URL } from "../config/api";
+import { cachedFetchJson } from "../services/apiClient";
 import { useAuth } from "../context/AuthContext";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useRecentlyViewed } from "../hooks/useRecentlyViewed";
@@ -28,20 +29,16 @@ export default function HomePage() {
     let active = true;
     const cityParam = userCity ? `&city=${encodeURIComponent(userCity)}` : "";
     Promise.all([
-      fetch(`${API_URL}/api/providers?sort=rating_desc${cityParam}`),
-      fetch(`${API_URL}/api/categories`)
+      cachedFetchJson(`${API_URL}/api/providers?sort=rating_desc&paginated=true&limit=6${cityParam}`, { ttlMs: 45000 }),
+      cachedFetchJson(`${API_URL}/api/categories`, { ttlMs: 120000 })
     ])
-      .then(async ([provRes, catRes]) => {
-        if (!provRes.ok) throw new Error("Could not load service providers.");
-        const provData = await provRes.json();
+      .then(([provData, catData]) => {
         if (!active) return;
-        setProviders(Array.isArray(provData) ? provData : []);
+        const list = Array.isArray(provData) ? provData : (Array.isArray(provData?.providers) ? provData.providers : []);
+        setProviders(list);
         setError("");
-        if (catRes.ok) {
-          const catData = await catRes.json();
-          if (active && Array.isArray(catData) && catData.length > 0) {
-            setCategories(catData.map((c) => c.name));
-          }
+        if (Array.isArray(catData) && catData.length > 0) {
+          setCategories(catData.map((c) => c.name));
         }
       })
       .catch((err) => {
@@ -106,12 +103,14 @@ export default function HomePage() {
           <CardGridSkeleton count={6} />
         ) : (
           <ProviderSection
-            title="Top Rated Providers"
-            subtitle="Dynamically ranked highest-rated verified professionals first based on real customer reviews."
+            title={userCity ? `Top Rated Providers in ${userCity}` : "Top Rated Providers"}
+            subtitle={userCity
+              ? `Showing verified professionals in ${userCity}, ranked highest-rated first.`
+              : "Dynamically ranked highest-rated verified professionals first based on real customer reviews."}
             providers={providers.slice(0, 6)}
             favouriteIds={isAuthenticated ? favouriteIds : []}
             onToggleFavourite={handleToggleFavourite}
-            emptyMessage="No verified providers are listed yet."
+            emptyMessage={userCity ? `No verified providers found in ${userCity} yet.` : "No verified providers are listed yet."}
           />
         )}
 

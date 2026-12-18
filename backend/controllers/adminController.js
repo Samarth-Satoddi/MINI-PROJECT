@@ -10,6 +10,8 @@ const { DEFAULT_CATEGORIES, PROVIDER_VERIFICATION_STATUSES } = require("../confi
 const { isValidObjectIdString, escapeRegExp, sanitizeCsvCell } = require("../utils/validation");
 const { recordAdminAction } = require("../services/adminLogService");
 const { notifyProviderVerification } = require("../services/notificationService");
+const { invalidateProviderCaches, invalidateCategoryCache } = require("../utils/cache");
+const { runInBackground } = require("../utils/background");
 
 async function adminLogin(req, res) {
     try {
@@ -206,14 +208,16 @@ async function updateProviderVerification(req, res) {
             return res.status(404).json({ message: "Provider Not Found" });
         }
 
-        await recordAdminAction(req, {
-            action: `PROVIDER_${status.toUpperCase()}`,
-            targetType: "Provider",
-            targetId: provider._id,
-            details: `${provider.name} set to ${status}${cleanReason ? ` (${cleanReason})` : ""}`
+        await invalidateProviderCaches(provider._id);
+        await runInBackground(async () => {
+            await recordAdminAction(req, {
+                action: `PROVIDER_${status.toUpperCase()}`,
+                targetType: "Provider",
+                targetId: provider._id,
+                details: `${provider.name} set to ${status}${cleanReason ? ` (${cleanReason})` : ""}`
+            });
+            await notifyProviderVerification({ provider, status, reason: cleanReason });
         });
-
-        await notifyProviderVerification({ provider, status, reason: cleanReason });
 
         return res.json({ message: `Provider verification updated to ${status}.`, provider });
     } catch (error) {
@@ -393,7 +397,8 @@ async function moderateReview(req, res) {
         if (action === "delete") {
             const deleted = await Review.findByIdAndDelete(req.params.id);
             if (!deleted) return res.status(404).json({ message: "Review not found." });
-            await recordAdminAction(req, { action: "REVIEW_DELETED", targetType: "Review", targetId: req.params.id, details: `Removed review by ${deleted.reviewerName}` });
+            await invalidateProviderCaches(deleted.provider);
+            await runInBackground(() => recordAdminAction(req, { action: "REVIEW_DELETED", targetType: "Review", targetId: req.params.id, details: `Removed review by ${deleted.reviewerName}` }));
             return res.json({ message: "Review deleted permanently.", deletedId: req.params.id });
         }
 
@@ -404,7 +409,8 @@ async function moderateReview(req, res) {
         const review = await Review.findByIdAndUpdate(req.params.id, updates, { returnDocument: "after" });
         if (!review) return res.status(404).json({ message: "Review not found." });
 
-        await recordAdminAction(req, { action: `REVIEW_${action.toUpperCase()}`, targetType: "Review", targetId: review._id });
+        await invalidateProviderCaches(review.provider);
+        await runInBackground(() => recordAdminAction(req, { action: `REVIEW_${action.toUpperCase()}`, targetType: "Review", targetId: review._id }));
         return res.json({ message: `Review moderation applied (${action}).`, review });
     } catch (error) {
         return res.status(500).json({ message: error.message || "Failed to moderate review." });
@@ -456,7 +462,8 @@ async function createAdminCategory(req, res) {
             description: typeof description === "string" ? description.trim() : "",
             isActive: true
         });
-        await recordAdminAction(req, { action: "CATEGORY_CREATED", targetType: "Category", targetId: category._id, details: cleanName });
+        await invalidateCategoryCache();
+        await runInBackground(() => recordAdminAction(req, { action: "CATEGORY_CREATED", targetType: "Category", targetId: category._id, details: cleanName }));
         return res.status(201).json({ message: "Category added successfully.", category });
     } catch (error) {
         return res.status(500).json({ message: error.message || "Failed to create category." });
@@ -473,12 +480,13 @@ async function toggleAdminCategory(req, res) {
 
         category.isActive = !category.isActive;
         await category.save();
-        await recordAdminAction(req, {
+        await invalidateCategoryCache();
+        await runInBackground(() => recordAdminAction(req, {
             action: category.isActive ? "CATEGORY_ENABLED" : "CATEGORY_DISABLED",
             targetType: "Category",
             targetId: category._id,
             details: category.name
-        });
+        }));
         return res.json({ message: "Category status updated.", category });
     } catch (error) {
         return res.status(500).json({ message: error.message || "Failed to update category." });

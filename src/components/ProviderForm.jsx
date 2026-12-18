@@ -6,7 +6,7 @@ import { calculateServiceEstimate, downloadBookingReceipt, formatCurrency, forma
 import { DownloadIcon } from "./Icons";
 
 export default function ProviderForm({ provider, selectedSlot, onSlotCleared, onBooked }) {
-  const { user, token, isAuthenticated, isCustomer } = useAuth();
+  const { user, token, isAuthenticated, isCustomer, logout } = useAuth();
 
   const serviceOptions = useMemo(() => {
     const base = Array.isArray(provider?.services) && provider.services.length > 0
@@ -157,6 +157,22 @@ export default function ProviderForm({ provider, selectedSlot, onSlotCleared, on
         </div>
       )}
 
+      {isAuthenticated && !isCustomer && (
+        <div className="auth-prompt-banner" role="status">
+          <p>
+            You are signed in as a <strong>{user?.role}</strong> account ({user?.email}). Only customer accounts can book appointments.
+          </p>
+          <div className="auth-prompt-links">
+            <Link to="/customer/login" className="submit-button" onClick={logout}>
+              Switch to Customer Login
+            </Link>
+            <Link to="/customer/register" className="secondary-button" onClick={logout}>
+              Create Customer Account
+            </Link>
+          </div>
+        </div>
+      )}
+
       <div className="form-group">
         <label htmlFor="booking-service">Service Needed</label>
         <select
@@ -224,7 +240,7 @@ export default function ProviderForm({ provider, selectedSlot, onSlotCleared, on
       <button
         type="submit"
         className="submit-button"
-        disabled={submitting || !selectedSlot || !isCustomer}
+        disabled={submitting || !selectedSlot}
       >
         {submitting ? "Reserving Slot..." : selectedSlot ? `Confirm Booking (${selectedSlot.startTime}–${selectedSlot.endTime})` : "Select a Time Slot First"}
       </button>

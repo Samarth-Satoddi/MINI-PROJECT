@@ -5063,3 +5063,12 @@ dialog.lsm-dialog::backdrop {
   font-size: 12px;
   color: var(--text-muted);
 }
+
+.selected-slot-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 12px;
+  font-size: 14px;
+}

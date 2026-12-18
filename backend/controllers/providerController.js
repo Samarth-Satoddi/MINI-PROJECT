@@ -21,6 +21,14 @@ const {
 } = require("../utils/validation");
 const { getNowInAppTimezone } = require("../utils/timezone");
 const { scoreProvider } = require("../utils/recommendations");
+const {
+    hashKey,
+    getProvidersListVersion,
+    cacheGet,
+    cacheSet,
+    invalidateProviderCaches,
+    setPublicCacheHeaders
+} = require("../utils/cache");
 
 async function listProviders(req, res) {
     try {
@@ -31,6 +39,8 @@ async function listProviders(req, res) {
 
         const rawCategory = typeof req.query.category === "string" ? req.query.category.trim() : "";
         const rawLocation = typeof req.query.location === "string" ? req.query.location.trim() : "";
+        const rawCity = typeof req.query.city === "string" ? req.query.city.trim() : "";
+        const effectiveArea = rawLocation || rawCity;
         const rawSearch = typeof req.query.search === "string" ? req.query.search.trim() : "";
         const availableDate = typeof req.query.availableDate === "string" ? req.query.availableDate.trim() : "";
 
@@ -38,8 +48,8 @@ async function listProviders(req, res) {
             filters.category = new RegExp(`^${escapeRegExp(rawCategory)}$`, "i");
         }
 
-        if (rawLocation) {
-            filters.location = new RegExp(escapeRegExp(rawLocation), "i");
+        if (effectiveArea) {
+            filters.location = new RegExp(escapeRegExp(effectiveArea), "i");
         }
 
         if (rawSearch) {
@@ -60,7 +70,39 @@ async function listProviders(req, res) {
             if (Number.isFinite(maxPrice)) filters.hourlyRate.$lte = Math.max(0, maxPrice);
         }
 
-        const providers = await Provider.find(filters);
+        const isPublicRequest = !req.headers.authorization && !req.get("x-admin-key");
+        const cacheKeyParams = JSON.stringify({
+            category: rawCategory.toLowerCase(),
+            area: effectiveArea.toLowerCase(),
+            search: rawSearch.toLowerCase(),
+            availableDate,
+            minPrice: req.query.minPrice ?? "",
+            maxPrice: req.query.maxPrice ?? "",
+            minRating: req.query.minRating ?? "",
+            availableOnly: req.query.availableOnly ?? "",
+            sort: req.query.sort ?? "rating_desc",
+            paginated: req.query.paginated ?? "",
+            page: req.query.page ?? "",
+            limit: req.query.limit ?? ""
+        });
+        const listVer = await getProvidersListVersion();
+        const cacheKey = `lsm:providers:list:v${listVer}:${hashKey(cacheKeyParams)}`;
+
+        if (isPublicRequest) {
+            const cached = await cacheGet(cacheKey);
+            if (cached.hit && cached.value) {
+                const payload = cached.value;
+                if (payload?.total !== undefined) {
+                    res.set("X-Total-Count", String(payload.total));
+                }
+                setPublicCacheHeaders(req, res, { sMaxAge: 60, staleWhileRevalidate: 300, cacheStatus: "HIT" });
+                return res.json(payload.body);
+            }
+        }
+
+        const providers = await Provider.find(filters)
+            .select("-activeSlotLocks -recurringAvailability -__v -rejectionReason -suspendedReason")
+            .lean();
         let enriched = await attachRatingsToProviders(providers);
 
         const nowInTz = getNowInAppTimezone();
@@ -74,7 +116,7 @@ async function listProviders(req, res) {
             const revCount = Number(p.reviewCount || 0);
             const rec = scoreProvider(p, {
                 preferredCategory: rawCategory && rawCategory !== "All" ? rawCategory : "",
-                preferredLocation: rawLocation,
+                preferredLocation: effectiveArea,
                 availableDate
             });
             return {
@@ -150,11 +192,12 @@ async function listProviders(req, res) {
         const total = enriched.length;
         res.set("X-Total-Count", String(total));
 
+        let responseBody;
         if (req.query.paginated === "true") {
             const page = Math.max(1, parseInt(req.query.page, 10) || 1);
             const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 12));
             const startIndex = (page - 1) * limit;
-            return res.json({
+            responseBody = {
                 providers: enriched.slice(startIndex, startIndex + limit),
                 pagination: {
                     total,
@@ -162,10 +205,20 @@ async function listProviders(req, res) {
                     limit,
                     totalPages: Math.max(1, Math.ceil(total / limit))
                 }
-            });
+            };
+        } else {
+            responseBody = enriched;
         }
 
-        return res.json(enriched);
+        if (isPublicRequest) {
+            await cacheSet(cacheKey, { total, body: responseBody }, 60);
+            setPublicCacheHeaders(req, res, { sMaxAge: 60, staleWhileRevalidate: 300, cacheStatus: "MISS" });
+        } else {
+            res.set("X-Cache", "BYPASS");
+            res.set("Cache-Control", "private, no-store");
+        }
+
+        return res.json(responseBody);
     } catch (error) {
         return res.status(500).json({ message: error.message || "Failed to fetch providers." });
     }
@@ -231,6 +284,7 @@ async function updateMyProviderProfile(req, res) {
         }
 
         const updated = await provider.save();
+        await invalidateProviderCaches(updated._id);
         const [updatedWithRating] = await attachRatingsToProviders([updated]);
         return res.json({
             message: "Provider Profile Updated Successfully",
@@ -277,6 +331,7 @@ async function saveRecurringAvailability(req, res) {
         );
 
         await provider.save();
+        await invalidateProviderCaches(provider._id);
         return res.json({
             message: "Recurring weekly schedule applied.",
             availability: provider.availability,
@@ -348,13 +403,33 @@ async function getProviderById(req, res) {
         if (!isValidObjectIdString(req.params.id)) {
             return res.status(404).json({ message: "Provider Not Found" });
         }
-        const provider = await Provider.findById(req.params.id);
+        const isPublicRequest = !req.headers.authorization && !req.get("x-admin-key");
+        const cacheKey = `lsm:providers:detail:${req.params.id}`;
+
+        if (isPublicRequest) {
+            const cached = await cacheGet(cacheKey);
+            if (cached.hit && cached.value) {
+                setPublicCacheHeaders(req, res, { sMaxAge: 60, staleWhileRevalidate: 300, cacheStatus: "HIT" });
+                return res.json(cached.value);
+            }
+        }
+
+        const provider = await Provider.findById(req.params.id)
+            .select("-activeSlotLocks -__v")
+            .lean();
 
         if (!canViewProvider(req, provider, getOptionalAuthUser)) {
             return res.status(404).json({ message: "Provider Not Found" });
         }
 
         const [providerWithRating] = await attachRatingsToProviders([provider]);
+        if (isPublicRequest && provider.verified && provider.verificationStatus === "approved") {
+            await cacheSet(cacheKey, providerWithRating, 300);
+            setPublicCacheHeaders(req, res, { sMaxAge: 60, staleWhileRevalidate: 300, cacheStatus: "MISS" });
+        } else {
+            res.set("X-Cache", "BYPASS");
+            res.set("Cache-Control", "private, no-store");
+        }
         return res.json(providerWithRating);
     } catch (error) {
         return res.status(500).json({ message: error.message || "Failed to fetch provider." });
@@ -468,6 +543,7 @@ async function updateProvider(req, res) {
             updates,
             { returnDocument: "after", runValidators: true }
         );
+        await invalidateProviderCaches(req.params.id);
 
         return res.json({
             message: "Provider Profile Updated Successfully",
@@ -497,6 +573,7 @@ async function deleteProvider(req, res) {
         await Booking.deleteMany({ provider: req.params.id });
         await Review.deleteMany({ provider: req.params.id });
         await Notification.deleteMany({ providerId: req.params.id });
+        await invalidateProviderCaches(req.params.id);
 
         return res.json({
             message: "Provider Deleted Successfully",
@@ -512,10 +589,11 @@ async function getProviderAvailability(req, res) {
         if (!isValidObjectIdString(req.params.id)) {
             return res.status(404).json({ message: "Provider Not Found" });
         }
-        const provider = await Provider.findById(req.params.id, "availability verified verificationStatus userId");
+        const provider = await Provider.findById(req.params.id, "availability verified verificationStatus userId").lean();
         if (!canViewProvider(req, provider, getOptionalAuthUser)) {
             return res.status(404).json({ message: "Provider Not Found" });
         }
+        res.set("Cache-Control", "private, no-store");
         return res.json(provider.availability);
     } catch (error) {
         return res.status(500).json({ message: error.message || "Failed to fetch availability." });
@@ -552,6 +630,7 @@ async function updateProviderAvailability(req, res) {
             { availability: req.body.availability },
             { returnDocument: "after", runValidators: true }
         );
+        await invalidateProviderCaches(req.params.id);
 
         return res.json({
             message: "Availability Updated Successfully",

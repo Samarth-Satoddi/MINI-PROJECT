@@ -102,13 +102,12 @@ export default function Navbar() {
         </div>
 
         <nav id="primary-nav-links" className={`nav-links ${menuOpen ? "is-open" : ""}`} aria-label="Main navigation">
-          <NavLink to="/" end onClick={() => setMenuOpen(false)}>Home</NavLink>
-          <NavLink to="/services" onClick={() => setMenuOpen(false)}>Find Services</NavLink>
-          <NavLink to="/help" onClick={() => setMenuOpen(false)}>Help &amp; FAQ</NavLink>
-          <NavLink to="/about" onClick={() => setMenuOpen(false)}>About</NavLink>
-
           {!isAuthenticated ? (
             <>
+              <NavLink to="/" end onClick={() => setMenuOpen(false)}>Home</NavLink>
+              <NavLink to="/services" onClick={() => setMenuOpen(false)}>Find Services</NavLink>
+              <NavLink to="/help" onClick={() => setMenuOpen(false)}>Help &amp; FAQ</NavLink>
+              <NavLink to="/about" onClick={() => setMenuOpen(false)}>About</NavLink>
               <NavLink to="/customer/login" onClick={() => setMenuOpen(false)}>Login</NavLink>
               <NavLink to="/provider-join" className="nav-highlight-link" onClick={() => setMenuOpen(false)}>For Providers</NavLink>
               <NavLink to="/admin" onClick={() => setMenuOpen(false)}>Admin</NavLink>
@@ -117,6 +116,8 @@ export default function Navbar() {
             <>
               {isCustomer && (
                 <>
+                  <NavLink to="/" end onClick={() => setMenuOpen(false)}>Home</NavLink>
+                  <NavLink to="/services" onClick={() => setMenuOpen(false)}>Find Services</NavLink>
                   <NavLink to="/bookings" className="nav-notif-link" onClick={() => setMenuOpen(false)}>
                     <span>My Bookings</span>
                     {badgeCount > 0 && <span className="nav-badge">{badgeCount}</span>}
@@ -124,21 +125,37 @@ export default function Navbar() {
                   <NavLink to="/profile" onClick={() => setMenuOpen(false)}>
                     Profile ({user?.name?.split(" ")[0] || "Account"})
                   </NavLink>
+                  <NavLink to="/help" onClick={() => setMenuOpen(false)}>Help &amp; FAQ</NavLink>
+                  <NavLink to="/about" onClick={() => setMenuOpen(false)}>About</NavLink>
                 </>
               )}
 
               {isProvider && (
-                <NavLink to="/provider-dashboard" className="nav-notif-link" onClick={() => setMenuOpen(false)}>
-                  <span>Dashboard</span>
-                  {badgeCount > 0 && (
-                    <span className="nav-badge" title="Unread notifications">
-                      <BellIcon size={11} /> {badgeCount}
-                    </span>
-                  )}
-                </NavLink>
+                <>
+                  <NavLink to="/provider-dashboard" className="nav-notif-link" onClick={() => setMenuOpen(false)}>
+                    <span>Provider Dashboard</span>
+                    {badgeCount > 0 && (
+                      <span className="nav-badge" title="Unread notifications">
+                        <BellIcon size={11} /> {badgeCount}
+                      </span>
+                    )}
+                  </NavLink>
+                  <NavLink to="/profile" onClick={() => setMenuOpen(false)}>
+                    Profile ({user?.name?.split(" ")[0] || "Account"})
+                  </NavLink>
+                  <NavLink to="/help" onClick={() => setMenuOpen(false)}>Help &amp; FAQ</NavLink>
+                  <NavLink to="/about" onClick={() => setMenuOpen(false)}>About</NavLink>
+                </>
               )}
 
-              {isAdmin && <NavLink to="/admin" onClick={() => setMenuOpen(false)}>Admin Console</NavLink>}
+              {isAdmin && (
+                <>
+                  <NavLink to="/admin" onClick={() => setMenuOpen(false)}>Admin Console</NavLink>
+                  <NavLink to="/profile" onClick={() => setMenuOpen(false)}>
+                    Profile ({user?.name?.split(" ")[0] || "Admin"})
+                  </NavLink>
+                </>
+              )}
 
               <button type="button" className="nav-logout-btn" onClick={handleLogout}>
                 Logout

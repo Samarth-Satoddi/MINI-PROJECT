@@ -55,3 +55,40 @@ export async function apiRequest(path, { method = "GET", body, token, adminAuth,
 
   return data;
 }
+
+const memoryCache = new Map();
+
+/**
+ * Lightweight zero-dependency TTL cache for public GET JSON calls.
+ */
+export async function cachedFetchJson(url, { ttlMs = 45000, signal } = {}) {
+  const now = Date.now();
+  const entry = memoryCache.get(url);
+  if (entry && entry.expiresAt > now) {
+    return entry.data;
+  }
+
+  const response = await fetch(url, { signal });
+  if (!response.ok) {
+    throw new Error(`Request failed (${response.status})`);
+  }
+  const data = await response.json();
+  memoryCache.set(url, { data, expiresAt: now + ttlMs });
+  if (memoryCache.size > 60) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (oldestKey) memoryCache.delete(oldestKey);
+  }
+  return data;
+}
+
+export function invalidateClientCache(urlPrefix = "") {
+  if (!urlPrefix) {
+    memoryCache.clear();
+    return;
+  }
+  for (const key of memoryCache.keys()) {
+    if (key.includes(urlPrefix)) {
+      memoryCache.delete(key);
+    }
+  }
+}

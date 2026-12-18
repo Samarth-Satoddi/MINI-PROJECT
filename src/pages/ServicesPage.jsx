@@ -6,6 +6,7 @@ import { FeedbackToast } from "../components/FeedbackToast";
 import { MapPinIcon, SearchIcon } from "../components/Icons";
 import { SERVICE_CATEGORIES } from "../config/categories";
 import { API_URL } from "../config/api";
+import { cachedFetchJson } from "../services/apiClient";
 import { useAuth } from "../context/AuthContext";
 import { useDebounce } from "../hooks/useDebounce";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
@@ -63,6 +64,7 @@ export default function ServicesPage() {
   }, []);
 
   const userCity = user?.city || "";
+  const [myAreaOnly, setMyAreaOnly] = useState(true);
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -81,20 +83,22 @@ export default function ServicesPage() {
     if (minRating !== "") params.set("minRating", minRating);
     if (availableDate) params.set("availableDate", availableDate);
     if (availableOnly) params.set("availableOnly", "true");
-    if (userCity && !debouncedLocation.trim()) params.set("city", userCity);
+    if (userCity && myAreaOnly && !debouncedLocation.trim()) params.set("city", userCity);
 
-    fetch(`${API_URL}/api/providers?${params.toString()}`, { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Could not load service providers.");
-        const data = await response.json();
+    cachedFetchJson(`${API_URL}/api/providers?${params.toString()}`, { ttlMs: 45000, signal: controller.signal })
+      .then((data) => {
         setError("");
-        if (Array.isArray(data)) {
-          setProviders(data);
-          setPagination({ total: data.length, page: 1, totalPages: 1 });
-        } else {
-          setProviders(Array.isArray(data.providers) ? data.providers : []);
-          setPagination(data.pagination || { total: 0, page: 1, totalPages: 1 });
-        }
+        const incoming = Array.isArray(data) ? data : (Array.isArray(data.providers) ? data.providers : []);
+        setProviders((prev) => {
+          if (page <= 1) return incoming;
+          const seen = new Set(prev.map((p) => p._id));
+          return [...prev, ...incoming.filter((p) => !seen.has(p._id))];
+        });
+        setPagination(
+          Array.isArray(data)
+            ? { total: incoming.length, page: 1, totalPages: 1 }
+            : (data.pagination || { total: incoming.length, page, totalPages: 1 })
+        );
       })
       .catch((err) => {
         if (err.name === "AbortError") return;
@@ -105,7 +109,7 @@ export default function ServicesPage() {
       });
 
     return () => controller.abort();
-  }, [page, sortBy, selectedCategory, debouncedSearch, debouncedLocation, minPrice, maxPrice, minRating, availableDate, availableOnly, userCity, reloadTick]);
+  }, [page, sortBy, selectedCategory, debouncedSearch, debouncedLocation, minPrice, maxPrice, minRating, availableDate, availableOnly, userCity, myAreaOnly, reloadTick]);
 
   function retryFetch() {
     setLoading(true);
@@ -122,6 +126,7 @@ export default function ServicesPage() {
     setMinRating("");
     setAvailableDate("");
     setAvailableOnly(false);
+    setMyAreaOnly(false);
     setSortBy("rating_desc");
     setFavouritesOnly(false);
     setPage(1);
@@ -325,6 +330,19 @@ export default function ServicesPage() {
             <span>
               Showing <strong>{displayedProviders.length}</strong> of <strong>{pagination.total}</strong> verified providers
             </span>
+            {userCity && (
+              <label className="fav-filter-check">
+                <input
+                  type="checkbox"
+                  checked={myAreaOnly}
+                  onChange={(e) => {
+                    setMyAreaOnly(e.target.checked);
+                    setPage(1);
+                  }}
+                />
+                My Area Only ({userCity})
+              </label>
+            )}
             <label className="fav-filter-check">
               <input
                 type="checkbox"
@@ -385,26 +403,15 @@ export default function ServicesPage() {
             ))}
           </div>
 
-          {pagination.totalPages > 1 && (
-            <nav className="pagination-bar" aria-label="Provider pages">
+          {page < pagination.totalPages && (
+            <nav className="pagination-bar" aria-label="Load more providers">
               <button
                 type="button"
                 className="secondary-button"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                ← Previous
-              </button>
-              <span className="pagination-info">
-                Page {pagination.page} of {pagination.totalPages}
-              </span>
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={page >= pagination.totalPages}
+                disabled={loading}
                 onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
               >
-                Next →
+                Load More Providers ({providers.length} of {pagination.total})
               </button>
             </nav>
           )}

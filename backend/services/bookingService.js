@@ -15,6 +15,8 @@ const {
     notifyCustomerReviewReminder,
     notifyProviderBookingRescheduled
 } = require("./notificationService");
+const { invalidateProviderCaches } = require("../utils/cache");
+const { runInBackground } = require("../utils/background");
 
 async function releaseProviderSlot(providerId, { date, startTime, endTime, lockId } = {}, session = null) {
     const opts = session ? { session } : {};
@@ -216,14 +218,17 @@ async function createBookingTransactional({ userId, payload, idempotencyKeyHeade
             outcome = await executeCore(null);
         }
 
+        await invalidateProviderCaches(approvedProvider._id);
         if (outcome.status === 201 && outcome.notifyProvider) {
-            await notifyProviderNewBooking({
-                provider: outcome.notifyProvider,
-                booking: outcome.booking
-            });
-            await notifyCustomerBookingRequested({
-                provider: outcome.notifyProvider,
-                booking: outcome.booking
+            await runInBackground(async () => {
+                await notifyProviderNewBooking({
+                    provider: outcome.notifyProvider,
+                    booking: outcome.booking
+                });
+                await notifyCustomerBookingRequested({
+                    provider: outcome.notifyProvider,
+                    booking: outcome.booking
+                });
             });
         }
 
@@ -274,27 +279,30 @@ async function updateBookingStatusFlow({ booking, nextStatus, actorRole, reason 
         );
     }
 
-    await Notification.updateMany(
+    await invalidateProviderCaches(booking.provider);
+    await runInBackground(() => Notification.updateMany(
         { bookingId: booking._id },
         { $set: { "metadata.bookingStatus": booking.status } }
-    );
+    ));
 
-    const providerDoc = await Provider.findById(booking.provider).select("name userId");
+    const providerDoc = await Provider.findById(booking.provider).select("name userId").lean();
     if (actorRole === "provider") {
-        await notifyCustomerBookingStatus({
-            booking,
-            providerName: providerDoc?.name || "Service Provider",
-            nextStatus,
-            reason
-        });
-        if (nextStatus === "completed") {
-            await notifyCustomerReviewReminder({
+        await runInBackground(async () => {
+            await notifyCustomerBookingStatus({
                 booking,
-                providerName: providerDoc?.name || "Service Provider"
+                providerName: providerDoc?.name || "Service Provider",
+                nextStatus,
+                reason
             });
-        }
+            if (nextStatus === "completed") {
+                await notifyCustomerReviewReminder({
+                    booking,
+                    providerName: providerDoc?.name || "Service Provider"
+                });
+            }
+        });
     } else if (actorRole === "customer" && nextStatus === "cancelled" && providerDoc?.userId) {
-        await Notification.create({
+        await runInBackground(() => Notification.create({
             recipientUserId: providerDoc.userId,
             recipientRole: "provider",
             providerId: providerDoc._id,
@@ -314,7 +322,7 @@ async function updateBookingStatusFlow({ booking, nextStatus, actorRole, reason 
                 notes: reason || ""
             },
             isRead: false
-        }).catch(() => {});
+        }).catch(() => {}));
     }
 
     return booking;
@@ -484,13 +492,14 @@ async function rescheduleBookingFlow({ booking, payload, actorRole }) {
             startTime: oldStartTime,
             endTime: oldEndTime
         });
-        await notifyProviderBookingRescheduled({
+        await invalidateProviderCaches(booking.provider);
+        await runInBackground(() => notifyProviderBookingRescheduled({
             provider,
             booking,
             oldDate,
             oldStartTime,
             oldEndTime
-        });
+        }));
     }
 
     await Notification.updateMany(

@@ -18,7 +18,12 @@ async function connectDB() {
 
     if (!cachedDbPromise) {
         cachedDbPromise = mongoose.connect(process.env.MONGODB_URI, {
-            serverSelectionTimeoutMS: 5000
+            maxPoolSize: 5,
+            minPoolSize: 1,
+            serverSelectionTimeoutMS: 5000,
+            connectTimeoutMS: 5000,
+            socketTimeoutMS: 25000,
+            maxIdleTimeMS: 30000
         }).then((m) => {
             if (process.env.NODE_ENV !== "test") {
                 console.log("MongoDB Connected Successfully!");

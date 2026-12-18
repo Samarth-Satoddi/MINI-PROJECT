@@ -137,7 +137,12 @@ export default function CustomerProfilePage() {
           <h1>Account Profile &amp; Preferences</h1>
           <p>Keep your contact details, city preferences, password, and saved professionals organized.</p>
         </div>
-        <Link to="/bookings" className="secondary-button">Back to My Bookings</Link>
+        <Link
+          to={user?.role === "provider" ? "/provider-dashboard" : user?.role === "admin" ? "/admin" : "/bookings"}
+          className="secondary-button"
+        >
+          {user?.role === "provider" ? "Back to Dashboard" : user?.role === "admin" ? "Back to Admin Console" : "Back to My Bookings"}
+        </Link>
       </div>
 
       <div className="profile-two-col">
@@ -226,28 +231,30 @@ export default function CustomerProfilePage() {
         </section>
       </div>
 
-      <section className="saved-favs-section">
-        <h2>Saved Favourite Providers ({favourites.length})</h2>
-        {favLoading ? (
-          <p className="empty-state">Loading your saved providers...</p>
-        ) : favourites.length === 0 ? (
-          <div className="empty-state-card">
-            <p>You have not saved any favourite providers yet.</p>
-            <Link to="/services" className="submit-button">Explore Providers</Link>
-          </div>
-        ) : (
-          <div className="provider-grid">
-            {favourites.map((prov) => (
-              <ProviderCard
-                key={prov._id}
-                provider={prov}
-                isFavourite={favouriteIds.includes(String(prov._id))}
-                onToggleFavourite={handleRemoveFav}
-              />
-            ))}
-          </div>
-        )}
-      </section>
+      {user?.role === "customer" && (
+        <section className="saved-favs-section">
+          <h2>Saved Favourite Providers ({favourites.length})</h2>
+          {favLoading ? (
+            <p className="empty-state">Loading your saved providers...</p>
+          ) : favourites.length === 0 ? (
+            <div className="empty-state-card">
+              <p>You have not saved any favourite providers yet.</p>
+              <Link to="/services" className="submit-button">Explore Providers</Link>
+            </div>
+          ) : (
+            <div className="provider-grid">
+              {favourites.map((prov) => (
+                <ProviderCard
+                  key={prov._id}
+                  provider={prov}
+                  isFavourite={favouriteIds.includes(String(prov._id))}
+                  onToggleFavourite={handleRemoveFav}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

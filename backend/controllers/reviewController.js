@@ -5,16 +5,28 @@ const User = require("../models/User");
 const { isValidObjectIdString } = require("../utils/validation");
 const { findProviderForUser } = require("../services/providerService");
 const { notifyProviderNewReview } = require("../services/notificationService");
+const { cacheGet, cacheSet, invalidateProviderCaches, setPublicCacheHeaders } = require("../utils/cache");
+const { runInBackground } = require("../utils/background");
 
 async function listProviderReviews(req, res) {
     try {
         if (!isValidObjectIdString(req.params.id)) {
             return res.status(404).json({ message: "Provider Not Found" });
         }
+        const isPublicRequest = !req.headers.authorization && !req.get("x-admin-key");
+        const cacheKey = `lsm:providers:reviews:${req.params.id}`;
+        if (isPublicRequest) {
+            const cached = await cacheGet(cacheKey);
+            if (cached.hit && cached.value) {
+                setPublicCacheHeaders(req, res, { sMaxAge: 60, staleWhileRevalidate: 300, cacheStatus: "HIT" });
+                return res.json(cached.value);
+            }
+        }
+
         const provider = await Provider.findOne(
             { _id: req.params.id, verified: true, verificationStatus: "approved" },
             "_id"
-        );
+        ).lean();
         if (!provider) {
             return res.status(404).json({ message: "Provider Not Found" });
         }
@@ -22,7 +34,12 @@ async function listProviderReviews(req, res) {
         const reviews = await Review.find({
             provider: provider._id,
             isHidden: { $ne: true }
-        }).sort({ createdAt: -1 });
+        }).sort({ createdAt: -1 }).lean();
+
+        if (isPublicRequest) {
+            await cacheSet(cacheKey, reviews, 300);
+            setPublicCacheHeaders(req, res, { sMaxAge: 60, staleWhileRevalidate: 300, cacheStatus: "MISS" });
+        }
         return res.json(reviews);
     } catch (error) {
         return res.status(500).json({ message: error.message || "Failed to fetch reviews." });
@@ -92,9 +109,10 @@ async function createProviderReview(req, res) {
             comment
         });
 
-        const providerFull = await Provider.findById(provider._id).select("name userId");
+        await invalidateProviderCaches(provider._id);
+        const providerFull = await Provider.findById(provider._id).select("name userId").lean();
         if (providerFull) {
-            await notifyProviderNewReview({ provider: providerFull, review, bookingId: booking._id });
+            await runInBackground(() => notifyProviderNewReview({ provider: providerFull, review, bookingId: booking._id }));
         }
 
         return res.status(201).json({
@@ -141,6 +159,7 @@ async function editReview(req, res) {
         }
         review.editedAt = new Date();
         await review.save();
+        await invalidateProviderCaches(review.provider);
 
         return res.json({ message: "Review updated successfully.", review });
     } catch (error) {
@@ -173,6 +192,7 @@ async function replyToReview(req, res) {
             repliedAt: new Date()
         };
         await review.save();
+        await invalidateProviderCaches(review.provider);
 
         return res.json({ message: "Reply posted successfully.", review });
     } catch (error) {
