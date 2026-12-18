@@ -2,10 +2,11 @@ import { StarIcon } from "./Icons";
 
 export function StarRatingDisplay({ rating = 0, size = 15, showNumeric = true, count = null }) {
   const numeric = Number(rating) || 0;
-  const rounded = Math.round(numeric);
+  const hasReviews = count !== null ? Number(count) > 0 : numeric > 0;
+  const rounded = hasReviews ? Math.round(numeric) : 0;
 
   return (
-    <span className="star-display" aria-label={`Rated ${numeric.toFixed(1)} out of 5`}>
+    <span className="star-display" aria-label={hasReviews ? `Rated ${numeric.toFixed(1)} out of 5` : "No reviews yet"}>
       <span className="star-icons-row">
         {[1, 2, 3, 4, 5].map((star) => (
           <StarIcon
@@ -16,8 +17,14 @@ export function StarRatingDisplay({ rating = 0, size = 15, showNumeric = true, c
           />
         ))}
       </span>
-      {showNumeric && <span className="star-numeric">{numeric > 0 ? numeric.toFixed(1) : "New"}</span>}
-      {count !== null && <span className="star-count">({count})</span>}
+      {showNumeric && (
+        <span className="star-numeric">
+          {hasReviews ? numeric.toFixed(1) : "No reviews yet"}
+        </span>
+      )}
+      {count !== null && hasReviews && (
+        <span className="star-count">({count} {Number(count) === 1 ? "review" : "reviews"})</span>
+      )}
     </span>
   );
 }

@@ -253,6 +253,14 @@ export default function BookingsPage() {
   }, [bookings, statusFilter]);
 
   const unreadNotifsCount = notifications.filter((n) => !n.isRead).length;
+  const customerStats = useMemo(() => {
+    const total = bookings.length;
+    const upcoming = bookings.filter((b) => b.status === "pending" || b.status === "confirmed").length;
+    const completed = bookings.filter((b) => b.status === "completed").length;
+    const cancelled = bookings.filter((b) => b.status === "cancelled" || b.status === "rejected").length;
+    const reviewsSubmitted = bookings.filter((b) => b.hasReview || reviewedBookingIds.has(b._id)).length;
+    return { total, upcoming, completed, cancelled, reviewsSubmitted };
+  }, [bookings, reviewedBookingIds]);
 
   return (
     <div className="page-container page-enter">
@@ -267,6 +275,29 @@ export default function BookingsPage() {
         </div>
         <div className="customer-quick-links">
           <Link to="/services" className="submit-button">+ Book Another Service</Link>
+        </div>
+      </div>
+
+      <div className="db-stats-grid customer-stats-grid" aria-label="Customer booking summary">
+        <div className="db-stat-card">
+          <span>Total Bookings</span>
+          <strong>{customerStats.total}</strong>
+        </div>
+        <div className="db-stat-card">
+          <span>Upcoming</span>
+          <strong>{customerStats.upcoming}</strong>
+        </div>
+        <div className="db-stat-card">
+          <span>Completed</span>
+          <strong>{customerStats.completed}</strong>
+        </div>
+        <div className="db-stat-card">
+          <span>Cancelled</span>
+          <strong>{customerStats.cancelled}</strong>
+        </div>
+        <div className="db-stat-card">
+          <span>Submitted Reviews</span>
+          <strong>{customerStats.reviewsSubmitted}</strong>
         </div>
       </div>
 
@@ -361,7 +392,7 @@ export default function BookingsPage() {
                 const canModify = ["pending", "confirmed"].includes(booking.status);
                 const isCompleted = booking.status === "completed";
                 const isClosedNegative = ["cancelled", "rejected"].includes(booking.status);
-                const isReviewed = reviewedBookingIds.has(booking._id);
+                const isReviewed = reviewedBookingIds.has(booking._id) || Boolean(booking.hasReview);
 
                 return (
                   <article key={booking._id} className="booking-item">

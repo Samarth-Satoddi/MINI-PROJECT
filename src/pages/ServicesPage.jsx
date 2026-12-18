@@ -35,7 +35,8 @@ export default function ServicesPage() {
   const [maxPrice, setMaxPrice] = useState("");
   const [minRating, setMinRating] = useState("");
   const [availableDate, setAvailableDate] = useState("");
-  const [sortBy, setSortBy] = useState("recommended");
+  const [availableOnly, setAvailableOnly] = useState(false);
+  const [sortBy, setSortBy] = useState("rating_desc");
   const [favouritesOnly, setFavouritesOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [showMap, setShowMap] = useState(false);
@@ -79,6 +80,7 @@ export default function ServicesPage() {
     if (maxPrice !== "") params.set("maxPrice", maxPrice);
     if (minRating !== "") params.set("minRating", minRating);
     if (availableDate) params.set("availableDate", availableDate);
+    if (availableOnly) params.set("availableOnly", "true");
     if (userCity && !debouncedLocation.trim()) params.set("city", userCity);
 
     fetch(`${API_URL}/api/providers?${params.toString()}`, { signal: controller.signal })
@@ -103,7 +105,7 @@ export default function ServicesPage() {
       });
 
     return () => controller.abort();
-  }, [page, sortBy, selectedCategory, debouncedSearch, debouncedLocation, minPrice, maxPrice, minRating, availableDate, userCity, reloadTick]);
+  }, [page, sortBy, selectedCategory, debouncedSearch, debouncedLocation, minPrice, maxPrice, minRating, availableDate, availableOnly, userCity, reloadTick]);
 
   function retryFetch() {
     setLoading(true);
@@ -119,7 +121,8 @@ export default function ServicesPage() {
     setMaxPrice("");
     setMinRating("");
     setAvailableDate("");
-    setSortBy("recommended");
+    setAvailableOnly(false);
+    setSortBy("rating_desc");
     setFavouritesOnly(false);
     setPage(1);
     setSearchParams({});
@@ -228,11 +231,13 @@ export default function ServicesPage() {
               setPage(1);
             }}
           >
-            <option value="recommended">Recommended (Best Fit)</option>
             <option value="rating_desc">Highest Rated</option>
+            <option value="reviews_desc">Most Reviewed</option>
             <option value="price_asc">Price: Low to High</option>
             <option value="price_desc">Price: High to Low</option>
-            <option value="availability_desc">Most Open Slots</option>
+            <option value="name_asc">Name: A to Z</option>
+            <option value="available_soonest">Available Soonest</option>
+            <option value="recommended">Recommended (Best Fit)</option>
           </select>
         </div>
 
@@ -320,6 +325,17 @@ export default function ServicesPage() {
             <span>
               Showing <strong>{displayedProviders.length}</strong> of <strong>{pagination.total}</strong> verified providers
             </span>
+            <label className="fav-filter-check">
+              <input
+                type="checkbox"
+                checked={availableOnly}
+                onChange={(e) => {
+                  setAvailableOnly(e.target.checked);
+                  setPage(1);
+                }}
+              />
+              Available Providers Only
+            </label>
             {isAuthenticated && (
               <label className="fav-filter-check">
                 <input

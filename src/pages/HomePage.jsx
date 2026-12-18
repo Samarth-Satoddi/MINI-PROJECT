@@ -28,7 +28,7 @@ export default function HomePage() {
     let active = true;
     const cityParam = userCity ? `&city=${encodeURIComponent(userCity)}` : "";
     Promise.all([
-      fetch(`${API_URL}/api/providers?sort=recommended${cityParam}`),
+      fetch(`${API_URL}/api/providers?sort=rating_desc${cityParam}`),
       fetch(`${API_URL}/api/categories`)
     ])
       .then(async ([provRes, catRes]) => {
@@ -106,12 +106,11 @@ export default function HomePage() {
           <CardGridSkeleton count={6} />
         ) : (
           <ProviderSection
-            title={user?.city ? `Recommended Professionals Near ${user.city}` : "Top Rated & Available Professionals"}
-            subtitle="Ranked transparently by category fit, city match, open appointment slots, verified ratings, and competitive hourly rates."
+            title="Top Rated Providers"
+            subtitle="Dynamically ranked highest-rated verified professionals first based on real customer reviews."
             providers={providers.slice(0, 6)}
             favouriteIds={isAuthenticated ? favouriteIds : []}
             onToggleFavourite={handleToggleFavourite}
-            highlightReasons
             emptyMessage="No verified providers are listed yet."
           />
         )}

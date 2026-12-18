@@ -63,9 +63,15 @@ async function listProviders(req, res) {
         const providers = await Provider.find(filters);
         let enriched = await attachRatingsToProviders(providers);
 
-        const nowDate = getNowInAppTimezone().date;
+        const nowInTz = getNowInAppTimezone();
+        const nowDate = nowInTz.date;
+        const nowTime = nowInTz.time || "00:00";
         enriched = enriched.map(p => {
-            const openSlots = (p.availability || []).filter(s => s && s.isAvailable && s.date >= nowDate);
+            const openSlots = (p.availability || [])
+                .filter(s => s && s.isAvailable && (s.date > nowDate || (s.date === nowDate && s.startTime > nowTime)))
+                .sort((a, b) => (a.date === b.date ? a.startTime.localeCompare(b.startTime) : a.date.localeCompare(b.date)));
+            const avg = Number(p.averageRating || 0);
+            const revCount = Number(p.reviewCount || 0);
             const rec = scoreProvider(p, {
                 preferredCategory: rawCategory && rawCategory !== "All" ? rawCategory : "",
                 preferredLocation: rawLocation,
@@ -74,6 +80,8 @@ async function listProviders(req, res) {
             return {
                 ...p,
                 openSlotsCount: openSlots.length,
+                soonestSlot: openSlots.length > 0 ? `${openSlots[0].date} ${openSlots[0].startTime}` : null,
+                isTopRated: avg >= 4.5 && revCount >= 3,
                 recommendationScore: rec.score,
                 recommendationReasons: rec.reasons
             };
@@ -81,7 +89,11 @@ async function listProviders(req, res) {
 
         const minRating = req.query.minRating !== undefined && req.query.minRating !== "" ? Number(req.query.minRating) : null;
         if (Number.isFinite(minRating) && minRating > 0) {
-            enriched = enriched.filter(p => Number(p.averageRating || 0) >= minRating);
+            enriched = enriched.filter(p => Number(p.reviewCount || 0) > 0 && Number(p.averageRating || 0) >= minRating);
+        }
+
+        if (req.query.availableOnly === "true") {
+            enriched = enriched.filter(p => p.openSlotsCount > 0);
         }
 
         if (availableDate) {
@@ -90,17 +102,49 @@ async function listProviders(req, res) {
             );
         }
 
-        const sort = typeof req.query.sort === "string" ? req.query.sort : "";
+        const stableTie = (a, b) =>
+            String(a.name || "").localeCompare(String(b.name || "")) ||
+            String(a._id || "").localeCompare(String(b._id || ""));
+
+        const compareHighestRated = (a, b) => {
+            const aRated = Number(a.reviewCount || 0) > 0 ? 1 : 0;
+            const bRated = Number(b.reviewCount || 0) > 0 ? 1 : 0;
+            if (bRated !== aRated) return bRated - aRated;
+            const ratingDiff = Number(b.averageRating || 0) - Number(a.averageRating || 0);
+            if (ratingDiff !== 0) return ratingDiff;
+            const countDiff = Number(b.reviewCount || 0) - Number(a.reviewCount || 0);
+            if (countDiff !== 0) return countDiff;
+            return stableTie(a, b);
+        };
+
+        const sort = typeof req.query.sort === "string" && req.query.sort.trim() ? req.query.sort.trim() : "rating_desc";
         if (sort === "price_asc") {
-            enriched.sort((a, b) => (a.hourlyRate || 0) - (b.hourlyRate || 0));
+            enriched.sort((a, b) => (a.hourlyRate || 0) - (b.hourlyRate || 0) || compareHighestRated(a, b));
         } else if (sort === "price_desc") {
-            enriched.sort((a, b) => (b.hourlyRate || 0) - (a.hourlyRate || 0));
-        } else if (sort === "rating_desc") {
-            enriched.sort((a, b) => (b.averageRating || 0) - (a.averageRating || 0) || (b.reviewCount || 0) - (a.reviewCount || 0));
+            enriched.sort((a, b) => (b.hourlyRate || 0) - (a.hourlyRate || 0) || compareHighestRated(a, b));
+        } else if (sort === "reviews_desc") {
+            enriched.sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0) || (b.averageRating || 0) - (a.averageRating || 0) || stableTie(a, b));
+        } else if (sort === "name_asc") {
+            enriched.sort(stableTie);
+        } else if (sort === "available_soonest") {
+            enriched.sort((a, b) => {
+                if (a.soonestSlot && b.soonestSlot) {
+                    const diff = a.soonestSlot.localeCompare(b.soonestSlot);
+                    if (diff !== 0) return diff;
+                } else if (a.soonestSlot) {
+                    return -1;
+                } else if (b.soonestSlot) {
+                    return 1;
+                }
+                return compareHighestRated(a, b);
+            });
         } else if (sort === "availability_desc") {
-            enriched.sort((a, b) => (b.openSlotsCount || 0) - (a.openSlotsCount || 0));
+            enriched.sort((a, b) => (b.openSlotsCount || 0) - (a.openSlotsCount || 0) || compareHighestRated(a, b));
         } else if (sort === "recommended") {
-            enriched.sort((a, b) => (b.recommendationScore || 0) - (a.recommendationScore || 0));
+            enriched.sort((a, b) => (b.recommendationScore || 0) - (a.recommendationScore || 0) || compareHighestRated(a, b));
+        } else {
+            // Default: Highest Rated (unrounded average desc -> reviewCount desc -> unrated last -> stable name/id)
+            enriched.sort(compareHighestRated);
         }
 
         const total = enriched.length;

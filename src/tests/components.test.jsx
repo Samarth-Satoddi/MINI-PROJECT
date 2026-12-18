@@ -54,7 +54,7 @@ describe("Core UI components", () => {
     );
 
     expect(screen.getByText("4.5")).toBeInTheDocument();
-    expect(screen.getByText("(8)")).toBeInTheDocument();
+    expect(screen.getByText("(8 reviews)")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "5 stars" }));
     expect(onChange).toHaveBeenCalledWith(5);
   });

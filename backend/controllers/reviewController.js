@@ -4,6 +4,7 @@ const Provider = require("../models/Provider");
 const User = require("../models/User");
 const { isValidObjectIdString } = require("../utils/validation");
 const { findProviderForUser } = require("../services/providerService");
+const { notifyProviderNewReview } = require("../services/notificationService");
 
 async function listProviderReviews(req, res) {
     try {
@@ -90,6 +91,11 @@ async function createProviderReview(req, res) {
             rating,
             comment
         });
+
+        const providerFull = await Provider.findById(provider._id).select("name userId");
+        if (providerFull) {
+            await notifyProviderNewReview({ provider: providerFull, review, bookingId: booking._id });
+        }
 
         return res.status(201).json({
             message: "Review Added Successfully",

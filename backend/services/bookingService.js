@@ -8,7 +8,13 @@ const { supportsTransactions } = require("../config/db");
 const { VALID_BOOKING_TRANSITIONS } = require("../config/constants");
 const { isValidDateString, isValidTimeString, isSlotInPast } = require("../utils/timezone");
 const { generateBookingRef, calculateEstimatedCost } = require("../utils/bookingUtils");
-const { notifyProviderNewBooking, notifyCustomerBookingStatus } = require("./notificationService");
+const {
+    notifyProviderNewBooking,
+    notifyCustomerBookingRequested,
+    notifyCustomerBookingStatus,
+    notifyCustomerReviewReminder,
+    notifyProviderBookingRescheduled
+} = require("./notificationService");
 
 async function releaseProviderSlot(providerId, { date, startTime, endTime, lockId } = {}, session = null) {
     const opts = session ? { session } : {};
@@ -215,6 +221,10 @@ async function createBookingTransactional({ userId, payload, idempotencyKeyHeade
                 provider: outcome.notifyProvider,
                 booking: outcome.booking
             });
+            await notifyCustomerBookingRequested({
+                provider: outcome.notifyProvider,
+                booking: outcome.booking
+            });
         }
 
         return {
@@ -277,6 +287,12 @@ async function updateBookingStatusFlow({ booking, nextStatus, actorRole, reason 
             nextStatus,
             reason
         });
+        if (nextStatus === "completed") {
+            await notifyCustomerReviewReminder({
+                booking,
+                providerName: providerDoc?.name || "Service Provider"
+            });
+        }
     } else if (actorRole === "customer" && nextStatus === "cancelled" && providerDoc?.userId) {
         await Notification.create({
             recipientUserId: providerDoc.userId,
@@ -467,6 +483,13 @@ async function rescheduleBookingFlow({ booking, payload, actorRole }) {
             date: oldDate,
             startTime: oldStartTime,
             endTime: oldEndTime
+        });
+        await notifyProviderBookingRescheduled({
+            provider,
+            booking,
+            oldDate,
+            oldStartTime,
+            oldEndTime
         });
     }
 

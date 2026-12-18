@@ -477,16 +477,40 @@ export default function ProviderDashboard() {
         <section className="db-tab-panel">
           <div className="db-stats-grid">
             <div className="db-stat-card">
-              <span>Total Bookings</span>
+              <span>Total Requests</span>
               <strong>{analytics?.totalBookings ?? bookings.length}</strong>
             </div>
             <div className="db-stat-card">
-              <span>Confirmed Upcoming</span>
-              <strong>{analytics?.byStatus?.confirmed ?? 0}</strong>
+              <span>Pending</span>
+              <strong>{analytics?.byStatus?.pending ?? bookings.filter((b) => b.status === "pending").length}</strong>
             </div>
             <div className="db-stat-card">
-              <span>Completion Rate</span>
-              <strong>{analytics?.completionRate ?? 0}%</strong>
+              <span>Confirmed</span>
+              <strong>{analytics?.byStatus?.confirmed ?? bookings.filter((b) => b.status === "confirmed").length}</strong>
+            </div>
+            <div className="db-stat-card">
+              <span>Completed</span>
+              <strong>{analytics?.byStatus?.completed ?? bookings.filter((b) => b.status === "completed").length}</strong>
+            </div>
+            <div className="db-stat-card">
+              <span>Cancelled</span>
+              <strong>{(analytics?.byStatus?.cancelled ?? 0) + (analytics?.byStatus?.rejected ?? 0)}</strong>
+            </div>
+            <div className="db-stat-card">
+              <span>Available Slots</span>
+              <strong>{(provider?.availability || []).filter((s) => s.isAvailable && s.date >= getTodayIST()).length}</strong>
+            </div>
+            <div className="db-stat-card">
+              <span>Average Rating</span>
+              <strong>
+                {(analytics?.totalReviews ?? reviews.length) > 0
+                  ? `${Number(analytics?.averageRating || provider.averageRating || 0).toFixed(1)} ★`
+                  : "No reviews"}
+              </strong>
+            </div>
+            <div className="db-stat-card">
+              <span>Total Reviews</span>
+              <strong>{analytics?.totalReviews ?? reviews.length}</strong>
             </div>
             <div className="db-stat-card">
               <span>Estimated Earnings</span>

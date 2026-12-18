@@ -1,5 +1,6 @@
 const Booking = require("../models/Booking");
 const Notification = require("../models/Notification");
+const Review = require("../models/Review");
 const { findProviderForUser } = require("../services/providerService");
 const {
     releaseProviderSlot,
@@ -22,7 +23,15 @@ async function listBookings(req, res) {
             const bookings = await Booking.find(query)
                 .populate("provider", "name category location hourlyRate phone email")
                 .sort({ createdAt: -1 });
-            return res.json(bookings);
+            const bookingIds = bookings.map(b => b._id);
+            const customerReviews = bookingIds.length > 0
+                ? await Review.find({ booking: { $in: bookingIds } }).select("booking")
+                : [];
+            const reviewedSet = new Set(customerReviews.map(r => r.booking.toString()));
+            return res.json(bookings.map(b => ({
+                ...b.toObject(),
+                hasReview: reviewedSet.has(b._id.toString())
+            })));
         }
 
         if (req.user.role === "provider") {

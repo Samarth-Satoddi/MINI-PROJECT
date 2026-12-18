@@ -49,6 +49,11 @@ export default function ProviderCard({
                 <ShieldCheckIcon size={13} /> Verified
               </span>
             )}
+            {(item.isTopRated || (Number(item.averageRating) >= 4.5 && Number(item.reviewCount) >= 3)) && (
+              <span className="top-rated-badge" title="Rated 4.5+ stars with at least 3 verified reviews">
+                ★ Top Rated
+              </span>
+            )}
           </div>
         </div>
 
