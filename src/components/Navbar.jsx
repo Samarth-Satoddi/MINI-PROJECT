@@ -110,7 +110,6 @@ export default function Navbar() {
               <NavLink to="/about" onClick={() => setMenuOpen(false)}>About</NavLink>
               <NavLink to="/customer/login" onClick={() => setMenuOpen(false)}>Login</NavLink>
               <NavLink to="/provider-join" className="nav-highlight-link" onClick={() => setMenuOpen(false)}>For Providers</NavLink>
-              <NavLink to="/admin" onClick={() => setMenuOpen(false)}>Admin</NavLink>
             </>
           ) : (
             <>
