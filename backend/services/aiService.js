@@ -3,7 +3,7 @@ const Provider = require("../models/Provider");
 const Review = require("../models/Review");
 const Category = require("../models/Category");
 const { DEFAULT_CATEGORIES } = require("../config/constants");
-const { isValidObjectIdString, escapeRegExp } = require("../utils/validation");
+const { isValidObjectIdString, buildLocationRegex } = require("../utils/validation");
 const { isValidDateString, isValidTimeString, isSlotInPast } = require("../utils/timezone");
 const { attachRatingsToProviders } = require("./providerService");
 const { invalidateProviderCaches } = require("../utils/cache");
@@ -561,10 +561,7 @@ async function findProvidersWithAi({ message, userCity = "" }) {
         mongoQuery.category = filters.category;
     }
     if (filters.location) {
-        const locPattern = filters.location.toLowerCase() === "bengaluru"
-            ? "(bangalore|bengaluru)"
-            : escapeRegExp(filters.location);
-        mongoQuery.location = { $regex: locPattern, $options: "i" };
+        mongoQuery.location = buildLocationRegex(filters.location);
     }
     if (filters.maxBudget) {
         mongoQuery.hourlyRate = { $lte: filters.maxBudget };

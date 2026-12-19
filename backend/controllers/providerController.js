@@ -15,6 +15,7 @@ const {
 const {
     isValidObjectIdString,
     escapeRegExp,
+    buildLocationRegex,
     validateAvailabilitySlots,
     validateProfileImage,
     validateServicePrices
@@ -49,7 +50,7 @@ async function listProviders(req, res) {
         }
 
         if (effectiveArea) {
-            filters.location = new RegExp(escapeRegExp(effectiveArea), "i");
+            filters.location = buildLocationRegex(effectiveArea);
         }
 
         if (rawSearch) {

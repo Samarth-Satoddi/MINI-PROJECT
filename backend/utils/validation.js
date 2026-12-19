@@ -10,6 +10,29 @@ function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const CITY_ALIAS_GROUPS = [
+    ["bangalore", "banglore", "bengaluru", "bengalore", "blr"],
+    ["mysore", "mysuru"],
+    ["mangalore", "mangaluru"],
+    ["hubli", "hubballi"],
+    ["belgaum", "belagavi"],
+    ["bombay", "mumbai"],
+    ["madras", "chennai"],
+    ["calcutta", "kolkata"]
+];
+
+function buildLocationRegex(rawLocation) {
+    const clean = String(rawLocation || "").trim();
+    if (!clean) return null;
+    const lower = clean.toLowerCase();
+    for (const group of CITY_ALIAS_GROUPS) {
+        if (group.includes(lower)) {
+            return new RegExp(`(${group.map(escapeRegExp).join("|")})`, "i");
+        }
+    }
+    return new RegExp(escapeRegExp(clean), "i");
+}
+
 function hasMongoOperator(value) {
     if (Array.isArray(value)) {
         return value.some(hasMongoOperator);
@@ -123,6 +146,7 @@ function sanitizeCsvCell(value) {
 module.exports = {
     isValidObjectIdString,
     escapeRegExp,
+    buildLocationRegex,
     hasMongoOperator,
     safeKeyEquals,
     validateAvailabilitySlots,
